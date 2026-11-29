@@ -1739,7 +1739,7 @@ export class CharacterWizardModule {
         <div class="col-md-3">
           <div class="p-3 rounded bg-dark border border-secondary text-center">
             <div class="text-secondary small">Clase de Armadura</div>
-            <div class="display-5 fw-bold text-info">${acInfo.acDisplay || acInfo.ac}</div>
+            <div class="display-5 fw-bold text-info">${escapeHtml(String(acInfo.acDisplay || acInfo.ac))}</div>
             <div class="text-secondary small text-truncate" title="${escapeHtml(acInfo.formula)}">${escapeHtml(acInfo.formula)}</div>
           </div>
         </div>
@@ -1748,7 +1748,7 @@ export class CharacterWizardModule {
           <div class="p-3 rounded bg-dark border border-secondary text-center">
             <div class="text-secondary small">Puntos de Golpe Máx.</div>
             <div class="display-5 fw-bold text-danger">${hpInfo.maxHp}</div>
-            <div class="text-secondary small">Dados de Golpe: <strong class="text-light">${hdPool.summaryText}</strong></div>
+            <div class="text-secondary small">Dados de Golpe: <strong class="text-light">${escapeHtml(hdPool.summaryText)}</strong></div>
           </div>
         </div>
 
@@ -1756,7 +1756,7 @@ export class CharacterWizardModule {
           <div class="p-3 rounded bg-dark border border-secondary text-center">
             <div class="text-secondary small">Iniciativa</div>
             <div class="display-5 fw-bold text-warning">${formatModifier(initInfo.bonus)}</div>
-            <div class="text-secondary small">${initInfo.formula}</div>
+            <div class="text-secondary small">${escapeHtml(initInfo.formula)}</div>
           </div>
         </div>
 

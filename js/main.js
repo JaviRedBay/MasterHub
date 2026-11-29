@@ -22,6 +22,7 @@ import { exportStateToJsonFile, parseAndValidateBackup } from './utils/storage.j
 import { themeManager } from './utils/themeManager.js';
 import { fileRepo } from './utils/fileRepository.js';
 import { showConfirmModal, showAlertModal, showToast } from './utils/uiFeedback.js';
+import { escapeHtml } from './utils/formatters.js';
 import { APP_VERSION_LABEL } from './constants/version.js';
 
 class App {
@@ -283,8 +284,8 @@ class App {
       const currentId = store.getSelectedCampaignId();
 
       const optionsHtml = campaigns.map(c => `
-        <option value="${c.id}" ${c.id === currentId ? 'selected' : ''}>
-          ${c.name}
+        <option value="${escapeHtml(c.id)}" ${c.id === currentId ? 'selected' : ''}>
+          ${escapeHtml(c.name)}
         </option>
       `).join('');
 

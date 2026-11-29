@@ -416,7 +416,7 @@ export class BtrsCalculatorModule {
                   <td>
                     <strong class="text-light">${res.calcMode === 'standard' ? `Precio Base (Tabla ${escapeHtml(res.rarity.name)})` : 'Precio Base Oficial'}</strong>
                   </td>
-                  <td class="text-center text-secondary">${res.calcMode === 'standard' ? `Tabla [${res.rarity.name}]` : '-'}</td>
+                  <td class="text-center text-secondary">${res.calcMode === 'standard' ? `Tabla [${escapeHtml(res.rarity.name)}]` : '-'}</td>
                   <td class="text-center text-secondary">Base</td>
                   <td class="text-end text-warning fw-bold">${formatGold(res.initialPrice)}</td>
                 </tr>
@@ -557,7 +557,7 @@ export class BtrsCalculatorModule {
                     <strong class="text-light" title="${escapeHtml(item.description || item.name)}">${escapeHtml(item.name)}</strong>
                     ${item.description ? `<div class="text-muted text-truncate" style="max-width: 140px; font-size: 0.75rem;" title="${escapeHtml(item.description)}">${escapeHtml(item.description)}</div>` : ''}
                   </td>
-                  <td><span class="badge badge-rarity-${item.rarity}">${escapeHtml(item.rarityLabel || item.rarity)}</span></td>
+                  <td><span class="badge badge-rarity-${escapeHtml(item.rarity)}">${escapeHtml(item.rarityLabel || item.rarity)}</span></td>
                   <td>
                     <span class="text-secondary" title="${escapeHtml(item.conditionDesc || '')}">${escapeHtml(item.condition)}</span>
                   </td>

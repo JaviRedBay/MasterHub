@@ -9,7 +9,7 @@
         if (!applied) return;
         var parts = applied.split('|');
         var root = document.documentElement;
-        if (parts[0]) root.setAttribute('data-theme', parts[0]);
+        if (parts[0] && /^[a-z0-9-]+$/.test(parts[0])) root.setAttribute('data-theme', parts[0]);
         root.setAttribute('data-bs-theme', parts[1] === 'light' ? 'light' : 'dark');
       } catch (e) { /* localStorage no disponible: se usa el tema por defecto */ }
     })();
@@ -17,8 +17,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Roleplay Master Utility Hub | BTRS & D&D 5.5</title>
   <meta name="description" content="Herramienta modular completa de rol para D&D 5.5 (PHB 2024 / Faerûn) y Calculadora de Precios BTRS.">
-  <!-- Uso privado entre amigos: evitar indexación en buscadores -->
+  <!-- Uso privado entre amigos: evitar indexación y filtración de cabeceras Referer -->
   <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="referrer" content="no-referrer">
 
   <!-- Google Fonts: Cinzel & Montserrat -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -28,15 +29,19 @@
   <!-- Bootstrap 5.3.2 CSS CDN -->
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN" crossorigin="anonymous">
 
-  <!-- Lucide Icons CDN -->
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Lucide Icons CDN (versión fijada con SRI) -->
+  <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js" integrity="sha384-hJnF5AwidE18GSWTAGHv3ByzzvfNZ1Tcx5y1UUV3WkauuMCEzBJBMSwSt/PUPXnM" crossorigin="anonymous"></script>
 
-  <!-- PDF-Lib: Local vendor con fallback a CDN unpkg -->
+  <!-- PDF-Lib: Local vendor con fallback seguro (sin document.write, fijado con SRI) -->
   <script src="js/vendor/pdf-lib.min.js"></script>
   <script>
     if (typeof PDFLib === 'undefined' && typeof window.PDFLib === 'undefined') {
       console.warn('[PDFLib] Versión local no encontrada, cargando desde CDN unpkg...');
-      document.write('<script src="https://unpkg.com/pdf-lib/dist/pdf-lib.min.js"><\/script>');
+      var pdfFallbackScript = document.createElement('script');
+      pdfFallbackScript.src = 'https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js';
+      pdfFallbackScript.integrity = 'sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI';
+      pdfFallbackScript.crossOrigin = 'anonymous';
+      document.head.appendChild(pdfFallbackScript);
     }
   </script>
 
@@ -64,7 +69,7 @@
         <span class="fs-3 text-warning">⚔️</span>
         <div>
           <div class="rpg-brand-title">Roleplay Master Hub</div>
-          <div class="rpg-brand-subtitle">D&amp;D 5.5 (PHB 2024) &bull; BTRS Trading Engine &bull; <span id="app-version-badge">v1.4.0</span></div>
+          <div class="rpg-brand-subtitle">D&amp;D 5.5 (PHB 2024) &bull; BTRS Trading Engine &bull; <span id="app-version-badge">v1.4.1</span></div>
         </div>
       </div>
       <!-- Botón de Menú Responsivo (visible en tablets y móviles <= 1280px) -->
@@ -244,13 +249,13 @@
           style="color: var(--rpg-text-soft); border-top: 1px solid var(--rpg-line);">
     <p class="mb-1">
       Este trabajo incluye material del System Reference Document 5.2.1 ("SRD 5.2.1") de Wizards of the Coast LLC,
-      disponible en <a href="https://www.dndbeyond.com/srd" target="_blank" rel="noopener" style="color: var(--rpg-gold);">https://www.dndbeyond.com/srd</a>.
+      disponible en <a href="https://www.dndbeyond.com/srd" target="_blank" rel="noopener noreferrer" style="color: var(--rpg-gold);">https://www.dndbeyond.com/srd</a>.
       El SRD 5.2.1 está licenciado bajo la
-      <a href="https://creativecommons.org/licenses/by/4.0/legalcode" target="_blank" rel="noopener" style="color: var(--rpg-gold);">Creative Commons Attribution 4.0 International License</a>.
+      <a href="https://creativecommons.org/licenses/by/4.0/legalcode" target="_blank" rel="noopener noreferrer" style="color: var(--rpg-gold);">Creative Commons Attribution 4.0 International License</a>.
     </p>
     <p class="mb-1">
       Contenido de fans no oficial permitido por la
-      <a href="https://company.wizards.com/es/legal/fancontentpolicy" target="_blank" rel="noopener" style="color: var(--rpg-gold);">Política de Contenido de Fans</a>.
+      <a href="https://company.wizards.com/es/legal/fancontentpolicy" target="_blank" rel="noopener noreferrer" style="color: var(--rpg-gold);">Política de Contenido de Fans</a>.
       No aprobado ni respaldado por Wizards. Partes de los materiales utilizados son propiedad de Wizards of the Coast. ©Wizards of the Coast LLC.
       Dungeons &amp; Dragons y D&amp;D son marcas registradas de Wizards of the Coast LLC.
     </p>

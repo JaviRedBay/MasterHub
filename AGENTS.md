@@ -117,7 +117,7 @@ Asistente guiado de creación y edición (7 Pasos).
 ### 1. Comprobación de Compilación y Sintaxis (Instantáneo)
 Ejecuta el binario local de `esbuild` para validar el empaquetado y sintaxis en < 50ms:
 ```powershell
-& "C:\Users\Wargo\source\repos\roleplay-master-utility-hub\package\esbuild.exe" js/main.js --bundle --outfile=nul --format=esm
+& "$env:USERPROFILE\source\repos\roleplay-master-utility-hub\package\esbuild.exe" js/main.js --bundle --outfile=nul --format=esm
 ```
 
 ### 2. Ejecución de Scripts de Prueba con Node.js

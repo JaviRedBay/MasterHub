@@ -35,6 +35,7 @@ export function deepRepairMojibake(val) {
   if (val && typeof val === 'object') {
     const repaired = {};
     for (const [k, v] of Object.entries(val)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
       repaired[k] = deepRepairMojibake(v);
     }
     return repaired;

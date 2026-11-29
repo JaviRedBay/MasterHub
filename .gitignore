@@ -6,10 +6,12 @@ SP_SRD_CC_v5.2.1.pdf
 # --- Datos personales de jugadores/campañas (NO publicar: privacidad) ---
 dnd55_characters.json
 dnd55_campaigns.json
+dnd55_bastions.json
 
 # Ficheros que genera el Repositorio de Ficheros (fileRepository.js)
 # si se elige la carpeta del proyecto como destino local
 campaigns.json
+bastions.json
 btrs_history.json
 master_backup_full.json
 characters/

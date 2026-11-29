@@ -513,8 +513,8 @@ export class CharacterSheetModule {
           <span class="text-secondary small fw-bold">Personaje de Campaña:</span>
           <select id="sheet-char-select" class="form-select form-select-sm bg-dark border-secondary text-warning fw-bold" style="max-width: 280px;">
             ${campaignChars.map(c => `
-              <option value="${c.id}" ${c.id === char.id ? 'selected' : ''}>
-                ${escapeHtml(c.name)} (${getCharacterFullClassTitle(c)} nv${c.level})
+              <option value="${escapeHtml(c.id)}" ${c.id === char.id ? 'selected' : ''}>
+                ${escapeHtml(c.name)} (${escapeHtml(getCharacterFullClassTitle(c))} nv${c.level})
               </option>
             `).join('')}
           </select>
@@ -739,7 +739,7 @@ export class CharacterSheetModule {
                 <div class="p-2 rounded rpg-parchment-box h-100" title="${escapeHtml(initInfo.formula)}" style="cursor: help;">
                   <span class="rpg-label d-block">Iniciativa</span>
                   <span class="display-6 fw-bold text-light">${formatModifier(initInfo.bonus)}</span>
-                  <div class="rpg-subdesc text-truncate" title="${escapeHtml(initInfo.formula)}">${initInfo.formula}</div>
+                  <div class="rpg-subdesc text-truncate" title="${escapeHtml(initInfo.formula)}">${escapeHtml(initInfo.formula)}</div>
                 </div>
               </div>
               <div class="col-4">
@@ -1172,13 +1172,13 @@ export class CharacterSheetModule {
                             ${modBadges}
                           </div>
                           <div class="d-flex gap-1">
-                            <button class="btn btn-xs ${isActive ? 'btn-success' : 'btn-secondary'} btn-toggle-trait-active" data-trait-id="${sa.id}" title="Activar/Desactivar efecto en la ficha">
+                            <button class="btn btn-xs ${isActive ? 'btn-success' : 'btn-secondary'} btn-toggle-trait-active" data-trait-id="${escapeHtml(sa.id)}" title="Activar/Desactivar efecto en la ficha">
                               ${isActive ? 'Activo' : 'Inactivo'}
                             </button>
-                            <button class="btn btn-xs btn-outline-warning btn-edit-trait" data-trait-id="${sa.id}" title="Editar don o bendición">
+                            <button class="btn btn-xs btn-outline-warning btn-edit-trait" data-trait-id="${escapeHtml(sa.id)}" title="Editar don o bendición">
                               <i data-lucide="edit-2" style="width: 11px; height: 11px;"></i>
                             </button>
-                            <button class="btn btn-xs btn-outline-danger btn-delete-trait" data-trait-id="${sa.id}" title="Eliminar rasgo">
+                            <button class="btn btn-xs btn-outline-danger btn-delete-trait" data-trait-id="${escapeHtml(sa.id)}" title="Eliminar rasgo">
                               &times;
                             </button>
                           </div>
@@ -3373,11 +3373,11 @@ export class CharacterSheetModule {
           <div class="border border-dark p-2 rounded mb-3" style="border-color: #212529 !important;">
             <div class="fw-bold small border-bottom mb-1 pb-1" style="color: #000000 !important; border-color: #212529 !important;">COMPETENCIAS, IDIOMAS Y SENTIDOS</div>
             <div class="small" style="font-size: 8pt; color: #212529 !important; line-height: 1.45;">
-              <div>• <strong style="color: #000000 !important;">Idiomas:</strong> ${(char.languages || ['Común']).join(', ')}</div>
-              <div>• <strong style="color: #000000 !important;">Herramientas:</strong> ${(char.tools || []).join(', ') || 'Ninguna'}</div>
-              <div>• <strong style="color: #000000 !important;">Armaduras:</strong> ${profs.armorProficiencies.join(', ') || 'Ninguna'}</div>
-              <div>• <strong style="color: #000000 !important;">Armas:</strong> ${profs.weaponProficiencies.join(', ') || 'Ninguna'}</div>
-              <div>• <strong style="color: #000000 !important;">Percepción Pasiva:</strong> ${passPercVal} | <strong style="color: #000000 !important;">Sentidos:</strong> ${getCharacterVisionSense(char)}</div>
+              <div>• <strong style="color: #000000 !important;">Idiomas:</strong> ${(char.languages || ['Común']).map(l => escapeHtml(l)).join(', ')}</div>
+              <div>• <strong style="color: #000000 !important;">Herramientas:</strong> ${(char.tools || []).map(t => escapeHtml(t)).join(', ') || 'Ninguna'}</div>
+              <div>• <strong style="color: #000000 !important;">Armaduras:</strong> ${profs.armorProficiencies.map(a => escapeHtml(a)).join(', ') || 'Ninguna'}</div>
+              <div>• <strong style="color: #000000 !important;">Armas:</strong> ${profs.weaponProficiencies.map(w => escapeHtml(w)).join(', ') || 'Ninguna'}</div>
+              <div>• <strong style="color: #000000 !important;">Percepción Pasiva:</strong> ${passPercVal} | <strong style="color: #000000 !important;">Sentidos:</strong> ${escapeHtml(getCharacterVisionSense(char))}</div>
             </div>
           </div>
 
@@ -3388,7 +3388,7 @@ export class CharacterSheetModule {
               <span><strong style="color: #000000 !important;">Riqueza:</strong> ${currency.gp || 0} po | ${currency.sp || 0} pp | ${currency.cp || 0} pc | ${currency.ep || 0} pe | ${currency.pp || 0} ppt</span>
             </div>
             <div class="small" style="color: #212529 !important; line-height: 1.4;">
-              ${(char.inventory || []).map(i => `${i.name}${i.isEquipped ? ' (Equipado)' : ''} (x${i.quantity || 1})`).join(', ') || '<em>Inventario vacío</em>'}
+              ${(char.inventory || []).map(i => `${escapeHtml(i.name)}${i.isEquipped ? ' (Equipado)' : ''} (x${Number(i.quantity) || 1})`).join(', ') || '<em>Inventario vacío</em>'}
             </div>
           </div>
 
@@ -3448,7 +3448,7 @@ export class CharacterSheetModule {
         if (!this.pdfBlobUrl) {
           this.pdfBlobUrl = await createFilledDndPdfBlobUrl(char);
         }
-        window.open(this.pdfBlobUrl, '_blank');
+        window.open(this.pdfBlobUrl, '_blank', 'noopener,noreferrer');
       } catch (err) {
         showToast.error('Error al abrir el PDF: ' + err.message);
       }

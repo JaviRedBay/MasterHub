@@ -459,9 +459,10 @@ export class FileRepositoryManager {
   }
 
   async findDriveItem(name, parentId = null, isFolder = false) {
-    let q = `name = '${name}' and trashed = false`;
+    const escDriveQuery = (val) => String(val).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    let q = `name = '${escDriveQuery(name)}' and trashed = false`;
     if (parentId) {
-      q += ` and '${parentId}' in parents`;
+      q += ` and '${escDriveQuery(parentId)}' in parents`;
     }
     if (isFolder) {
       q += ` and mimeType = 'application/vnd.google-apps.folder'`;

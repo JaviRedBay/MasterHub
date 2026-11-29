@@ -49,7 +49,7 @@ Select-String -Path 'js/modules/bastionManager.js' -Pattern '^\s{2}[a-zA-Z0-9_]+
 ## 🚀 Verificación Inmediata con `esbuild` (< 80 ms)
 
 ```powershell
-& "C:\Users\Wargo\source\repos\roleplay-master-utility-hub\package\esbuild.exe" js/main.js --bundle --outfile=nul --format=esm 2>&1 | Select-String "error|Done"
+& "$env:USERPROFILE\source\repos\roleplay-master-utility-hub\package\esbuild.exe" js/main.js --bundle --outfile=nul --format=esm 2>&1 | Select-String "error|Done"
 ```
 
 ---

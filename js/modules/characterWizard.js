@@ -43,6 +43,11 @@ import {
   getClassFeatureChoices,
   getMaxAllowedExpertiseCount,
   characterQualifiesForFightingStyle,
+  getMagicInitiateClassFromFeat,
+  getMagicInitiateSpellOptions,
+  normalizeMagicInitiateChoice,
+  getCharacterMagicInitiateInstances,
+  syncCharacterMagicInitiateSpells,
   getInnateSpellsForCharacter,
   getMinXpForLevel
 } from '../constants/dnd55Rules.js';
@@ -523,6 +528,80 @@ export class CharacterWizardModule {
     `;
   }
 
+  renderMagicInitiatePickerHtml(featIdOrName, rawChoice, scope, extraAttrs = '') {
+    const { config, cantrips, level1Spells } = getMagicInitiateSpellOptions(featIdOrName);
+    if (!config) return '';
+    const norm = normalizeMagicInitiateChoice(rawChoice, config.featId);
+    const abOptions = [
+      { key: 'int', label: 'INT (Inteligencia)' },
+      { key: 'wis', label: 'SAB (Sabiduría)' },
+      { key: 'cha', label: 'CAR (Carisma)' }
+    ];
+    const renderOpts = (pool, selectedId) => pool.map(sp =>
+      `<option value="${escapeHtml(sp.id)}" ${selectedId === sp.id ? 'selected' : ''}>${escapeHtml(sp.name)}</option>`
+    ).join('');
+
+    return `
+      <div class="w-mi-picker-box mt-2 p-2 rounded bg-black bg-opacity-40 border border-warning border-opacity-50" data-mi-scope="${escapeHtml(scope)}" data-mi-feat-id="${escapeHtml(config.featId)}" ${extraAttrs}>
+        <div class="small text-warning fw-bold mb-1">
+          ✨ Conjuros de Iniciado en Magia (${escapeHtml(config.className)}) — 2 Trucos + 1 Conjuro Nv 1
+        </div>
+        <div class="row g-2">
+          <div class="col-6 col-md-3">
+            <label class="form-label text-secondary small mb-0">Aptitud Mágica</label>
+            <select class="form-select form-select-sm bg-dark border-secondary text-warning fw-bold w-mi-ability">
+              ${abOptions.map(ab => `<option value="${ab.key}" ${norm.spellcastingAbility === ab.key ? 'selected' : ''}>${ab.label}</option>`).join('')}
+            </select>
+          </div>
+          <div class="col-6 col-md-3">
+            <label class="form-label text-secondary small mb-0">Truco 1 (Nv 0)</label>
+            <select class="form-select form-select-sm bg-dark border-secondary text-light w-mi-cantrip-1">
+              ${renderOpts(cantrips, norm.cantrips[0])}
+            </select>
+          </div>
+          <div class="col-6 col-md-3">
+            <label class="form-label text-secondary small mb-0">Truco 2 (Nv 0)</label>
+            <select class="form-select form-select-sm bg-dark border-secondary text-light w-mi-cantrip-2">
+              ${renderOpts(cantrips, norm.cantrips[1])}
+            </select>
+          </div>
+          <div class="col-6 col-md-3">
+            <label class="form-label text-secondary small mb-0">Conjuro Nv 1 (1× gratis)</label>
+            <select class="form-select form-select-sm bg-dark border-secondary text-light w-mi-level1">
+              ${renderOpts(level1Spells, norm.level1Spell)}
+            </select>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  readMagicInitiatePickerBox(boxEl, featIdOrName) {
+    if (!boxEl) return null;
+    const { config, cantrips, level1Spells } = getMagicInitiateSpellOptions(featIdOrName || boxEl.dataset.miFeatId);
+    if (!config) return null;
+    const abSel = boxEl.querySelector('.w-mi-ability');
+    const c1Sel = boxEl.querySelector('.w-mi-cantrip-1');
+    const c2Sel = boxEl.querySelector('.w-mi-cantrip-2');
+    const l1Sel = boxEl.querySelector('.w-mi-level1');
+    const c1 = c1Sel?.value || config.defaultCantrips[0];
+    let c2 = c2Sel?.value || config.defaultCantrips[1];
+    if (c2 === c1) {
+      c2 = cantrips.find(s => s.id !== c1)?.id || c2;
+    }
+    const level1Spell = l1Sel?.value || config.defaultLevel1;
+    const c1Name = cantrips.find(s => s.id === c1)?.name || c1;
+    const c2Name = cantrips.find(s => s.id === c2)?.name || c2;
+    const l1Name = level1Spells.find(s => s.id === level1Spell)?.name || level1Spell;
+    return {
+      magicInitiateClass: config.classId,
+      spellcastingAbility: abSel?.value || config.defaultAbility,
+      cantrips: [c1, c2],
+      level1Spell,
+      chosenSpells: [c1Name, c2Name, l1Name]
+    };
+  }
+
   // ==========================================
   // PASO 2: ESPECIE Y LINAJE
   // ==========================================
@@ -590,6 +669,9 @@ export class CharacterWizardModule {
                 `).join('')}
               </optgroup>
             </select>
+          </div>
+          <div class="col-12">
+            ${this.renderMagicInitiatePickerHtml(this.wizardState.speciesOriginFeat, this.wizardState.speciesOriginFeatChoices, 'species')}
           </div>
         ` : ''}
 
@@ -720,6 +802,7 @@ export class CharacterWizardModule {
             const ofDef = getFeatById(currentBg.originFeat);
             return ofDef ? `<div class="p-2 mt-2 rounded bg-black bg-opacity-40 border border-secondary text-light small"><strong class="text-warning">Efecto:</strong> ${escapeHtml(ofDef.description)}</div>` : '';
           })()}
+          ${this.renderMagicInitiatePickerHtml(currentBg.originFeat, this.wizardState.originFeatChoices, 'origin')}
           <div class="text-secondary small mt-2">Habilidades concedidas: <strong class="text-light">${(currentBg.skills || []).join(', ')}</strong></div>
           ${isCustomBg ? '' : (() => {
             const groups = getBackgroundToolGroups(currentBg);
@@ -1710,6 +1793,7 @@ export class CharacterWizardModule {
                           <strong class="text-warning">Efecto de la dote:</strong> ${escapeHtml(featDef?.description || '')}
                         </div>
                       </div>
+                      ${this.renderMagicInitiatePickerHtml(currentFeatId, currentChoice, 'classAsi', `data-class-id="${c.classId}" data-choice-key="${asi.key}"`)}
                     `}
                   </div>
                 `;
@@ -1778,6 +1862,17 @@ export class CharacterWizardModule {
               <div class="col-sm-6"><strong>Clase:</strong> <span class="text-warning fw-bold">${escapeHtml(fullClassTitle)}</span> (Nv Total ${this.wizardState.level})</div>
               <div class="col-sm-6"><strong>Trasfondo:</strong> ${escapeHtml(this.wizardState.backgroundId)}</div>
               <div class="col-sm-6"><strong>Dote de Origen:</strong> ${escapeHtml(this.wizardState.originFeat)}</div>
+              ${(() => {
+                const miInstances = getCharacterMagicInitiateInstances(this.wizardState);
+                if (miInstances.length === 0) return '';
+                return miInstances.map(inst => {
+                  const opts = getMagicInitiateSpellOptions(inst.config.featId);
+                  const spLabel = (id) => opts.cantrips.find(s => s.id === id)?.name || opts.level1Spells.find(s => s.id === id)?.name || id;
+                  const cNames = inst.normalized.cantrips.map(spLabel).join(', ');
+                  const l1Name = spLabel(inst.normalized.level1Spell);
+                  return `<div class="col-12"><strong>Iniciado en Magia (${escapeHtml(inst.config.className)} - ${escapeHtml(getAbilityShortName(inst.normalized.spellcastingAbility))}):</strong> Trucos: <span class="text-info">${escapeHtml(cNames)}</span> &bull; Nv 1: <span class="text-warning">${escapeHtml(l1Name)}</span></div>`;
+                }).join('');
+              })()}
               <div class="col-sm-6"><strong>Bono Competencia (BC):</strong> +${pb}</div>
               <div class="col-sm-6"><strong>Armadura:</strong> ${escapeHtml(this.wizardState.armorId)} ${this.wizardState.hasShield ? '(con escudo)' : ''}</div>
               ${Array.isArray(this.wizardState.expertiseSkills) && this.wizardState.expertiseSkills.length > 0 ? `
@@ -1998,6 +2093,12 @@ export class CharacterWizardModule {
 
     this.container.querySelector('#w-human-origin-feat')?.addEventListener('change', (e) => {
       this.wizardState.speciesOriginFeat = e.target.value;
+      if (getMagicInitiateClassFromFeat(e.target.value)) {
+        this.wizardState.speciesOriginFeatChoices = normalizeMagicInitiateChoice(this.wizardState.speciesOriginFeatChoices, e.target.value);
+      } else if (this.wizardState.speciesOriginFeatChoices?.magicInitiateClass) {
+        this.wizardState.speciesOriginFeatChoices = null;
+      }
+      this.render();
     });
 
     // Cambios dinámicos en Paso 3 (Trasfondo)
@@ -2016,6 +2117,11 @@ export class CharacterWizardModule {
       const bg = this.getEffectiveBackground();
       if (bg) {
         this.wizardState.originFeat = bg.originFeat;
+        if (getMagicInitiateClassFromFeat(bg.originFeat)) {
+          this.wizardState.originFeatChoices = normalizeMagicInitiateChoice(this.wizardState.originFeatChoices, bg.originFeat);
+        } else if (this.wizardState.originFeatChoices?.magicInitiateClass) {
+          this.wizardState.originFeatChoices = null;
+        }
         const allowed = Array.isArray(bg.allowedAbilities) && bg.allowedAbilities.length > 0 ? bg.allowedAbilities : ['str', 'dex', 'con'];
         if (this.wizardState.backgroundBoostMode === '1_1_1') {
           this.wizardState.backgroundAbilityBoosts = allowed.map(ab => ({ ability: ab, bonus: 1 }));
@@ -2042,6 +2148,11 @@ export class CharacterWizardModule {
       if (!this.wizardState.customBackground) this.wizardState.customBackground = {};
       this.wizardState.customBackground.originFeat = e.target.value;
       this.wizardState.originFeat = e.target.value;
+      if (getMagicInitiateClassFromFeat(e.target.value)) {
+        this.wizardState.originFeatChoices = normalizeMagicInitiateChoice(this.wizardState.originFeatChoices, e.target.value);
+      } else if (this.wizardState.originFeatChoices?.magicInitiateClass) {
+        this.wizardState.originFeatChoices = null;
+      }
       this.render();
     });
     this.container.querySelector('#w-custom-bg-tool')?.addEventListener('change', (e) => {
@@ -2305,6 +2416,41 @@ export class CharacterWizardModule {
         this.render();
       });
     });
+
+    // Controles de Iniciado en Magia (Pasos 2, 3 y 6)
+    this.container.querySelectorAll('.w-mi-picker-box').forEach(box => {
+      const c1Sel = box.querySelector('.w-mi-cantrip-1');
+      const c2Sel = box.querySelector('.w-mi-cantrip-2');
+      const abSel = box.querySelector('.w-mi-ability');
+      const l1Sel = box.querySelector('.w-mi-level1');
+      let prevC1 = c1Sel?.value || '';
+      let prevC2 = c2Sel?.value || '';
+
+      const swapIfDuplicate = (changedSel, otherSel, prevVal) => {
+        if (!changedSel || !otherSel || changedSel.value !== otherSel.value) return;
+        if (prevVal && prevVal !== changedSel.value && Array.from(otherSel.options).some(o => o.value === prevVal)) {
+          otherSel.value = prevVal;
+        } else {
+          const alt = Array.from(otherSel.options).find(o => o.value !== changedSel.value);
+          if (alt) otherSel.value = alt.value;
+        }
+      };
+
+      c1Sel?.addEventListener('change', () => {
+        swapIfDuplicate(c1Sel, c2Sel, prevC1);
+        prevC1 = c1Sel.value;
+        prevC2 = c2Sel?.value || '';
+        this.saveStepInputs();
+      });
+      c2Sel?.addEventListener('change', () => {
+        swapIfDuplicate(c2Sel, c1Sel, prevC2);
+        prevC1 = c1Sel?.value || '';
+        prevC2 = c2Sel.value;
+        this.saveStepInputs();
+      });
+      abSel?.addEventListener('change', () => this.saveStepInputs());
+      l1Sel?.addEventListener('change', () => this.saveStepInputs());
+    });
   }
 
   saveStepInputs() {
@@ -2344,12 +2490,40 @@ export class CharacterWizardModule {
     const humFeat = this.container.querySelector('#w-human-origin-feat');
     if (humFeat) {
       this.wizardState.speciesOriginFeat = humFeat.value;
+      const humMiBox = this.container.querySelector('.w-mi-picker-box[data-mi-scope="species"]');
+      if (humMiBox && getMagicInitiateClassFromFeat(humFeat.value)) {
+        const miData = this.readMagicInitiatePickerBox(humMiBox, humFeat.value);
+        if (miData) {
+          this.wizardState.speciesOriginFeatChoices = {
+            ...(this.wizardState.speciesOriginFeatChoices && typeof this.wizardState.speciesOriginFeatChoices === 'object' ? this.wizardState.speciesOriginFeatChoices : {}),
+            ...miData
+          };
+          delete this.wizardState.speciesOriginFeatChoices.chosenSpell;
+        }
+      }
     } else if (this.wizardState.speciesId !== 'humano') {
       this.wizardState.speciesOriginFeat = '';
       this.wizardState.speciesOriginFeatChoices = null;
     }
 
     // Paso 3
+    const originMiBox = this.container.querySelector('.w-mi-picker-box[data-mi-scope="origin"]');
+    if (originMiBox) {
+      const originFeatForMi = this.wizardState.backgroundId === 'personalizado'
+        ? (this.container.querySelector('#w-custom-bg-feat')?.value || this.wizardState.originFeat)
+        : (this.getEffectiveBackground()?.originFeat || this.wizardState.originFeat);
+      if (getMagicInitiateClassFromFeat(originFeatForMi)) {
+        const miData = this.readMagicInitiatePickerBox(originMiBox, originFeatForMi);
+        if (miData) {
+          this.wizardState.originFeatChoices = {
+            ...(this.wizardState.originFeatChoices && typeof this.wizardState.originFeatChoices === 'object' ? this.wizardState.originFeatChoices : {}),
+            ...miData
+          };
+          delete this.wizardState.originFeatChoices.chosenSpell;
+          delete this.wizardState.magicInitiateSpells;
+        }
+      }
+    }
     if (this.wizardState.backgroundId === 'personalizado') {
       if (!this.wizardState.customBackground) this.wizardState.customBackground = {};
       const cbgName = this.container.querySelector('#w-custom-bg-name');
@@ -2586,6 +2760,38 @@ export class CharacterWizardModule {
           delete choiceObj.chosenAbility;
           delete choiceObj.chosenAbilityBonus;
         }
+
+        const miCfg = getMagicInitiateClassFromFeat(sel.value);
+        if (miCfg) {
+          const miBox = card?.querySelector('.w-mi-picker-box');
+          let miData = null;
+          if (miBox && miBox.dataset.miFeatId === miCfg.featId) {
+            miData = this.readMagicInitiatePickerBox(miBox, miCfg.featId);
+          } else {
+            const norm = normalizeMagicInitiateChoice(prev, miCfg.featId);
+            const opts = getMagicInitiateSpellOptions(miCfg.featId);
+            const spLabel = (id) => opts.cantrips.find(s => s.id === id)?.name || opts.level1Spells.find(s => s.id === id)?.name || id;
+            miData = {
+              magicInitiateClass: norm.classId,
+              spellcastingAbility: norm.spellcastingAbility,
+              cantrips: norm.cantrips,
+              level1Spell: norm.level1Spell,
+              chosenSpells: [...norm.cantrips.map(spLabel), spLabel(norm.level1Spell)]
+            };
+          }
+          if (miData) {
+            Object.assign(choiceObj, miData);
+            delete choiceObj.chosenSpell;
+          }
+        } else {
+          delete choiceObj.magicInitiateClass;
+          delete choiceObj.cantrips;
+          delete choiceObj.level1Spell;
+          if (prev.magicInitiateClass) {
+            delete choiceObj.chosenSpells;
+            delete choiceObj.spellcastingAbility;
+          }
+        }
       } else {
         const modeSel = card?.querySelector('.asi-mode-select');
         const asiMode = modeSel ? modeSel.value : (prev.asiMode || 'plus2');
@@ -2733,6 +2939,7 @@ export class CharacterWizardModule {
 
     // Auto-poblar conjuros innatos (especie y trasfondo) si no están en la lista
     if (!Array.isArray(this.wizardState.spells)) this.wizardState.spells = [];
+    syncCharacterMagicInitiateSpells(this.wizardState);
     const innateSpells = getInnateSpellsForCharacter(this.wizardState);
     innateSpells.forEach(innate => {
       const alreadyHas = this.wizardState.spells.some(sp => {

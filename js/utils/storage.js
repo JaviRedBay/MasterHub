@@ -130,6 +130,7 @@ export function sanitizeCharacter(char) {
     customBackground: (char.customBackground && typeof char.customBackground === 'object') ? char.customBackground : null,
     backgroundAbilityBoosts: Array.isArray(char.backgroundAbilityBoosts) ? char.backgroundAbilityBoosts : [{ ability: 'str', bonus: 2 }, { ability: 'con', bonus: 1 }],
     originFeat: char.originFeat || 'Alerta',
+    originFeatChoices: char.originFeatChoices || null,
     baseAbilityScores: baseScores,
     classId: char.classId || 'guerrero',
     subclassId: char.subclassId || '',

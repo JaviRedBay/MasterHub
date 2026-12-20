@@ -64,6 +64,10 @@ import {
   DND55_ARTIFACT_PROPERTIES,
   characterHasFeat,
   characterQualifiesForFightingStyle,
+  getMagicInitiateClassFromFeat,
+  getMagicInitiateSpellOptions,
+  normalizeMagicInitiateChoice,
+  syncCharacterMagicInitiateSpells,
   getInnateSpellsForCharacter,
   getSpellAttackInfo,
   getMinXpForLevel,
@@ -5355,7 +5359,59 @@ export class CharacterSheetModule {
       }
 
       // 6. Conjuros elegidos (Iniciado en magia, Fey Touched, Shadow Touched, etc.)
-      if (feat.id?.startsWith('iniciado_magia') || feat.id === 'fey_touched' || feat.id === 'shadow_touched') {
+      const miConfig = getMagicInitiateClassFromFeat(feat.id || feat.name);
+      let miOptions = null;
+      if (miConfig) {
+        miOptions = getMagicInitiateSpellOptions(miConfig.featId);
+        const normMi = normalizeMagicInitiateChoice(rawChoice, miConfig.featId);
+        const miAbilityOptions = [
+          { key: 'int', label: 'Inteligencia (INT)' },
+          { key: 'wis', label: 'Sabiduría (SAB)' },
+          { key: 'cha', label: 'Carisma (CAR)' }
+        ];
+        const cantripOpts = (selectedId) => miOptions.cantrips.map(sp =>
+          `<option value="${escapeHtml(sp.id)}" ${selectedId === sp.id ? 'selected' : ''}>${escapeHtml(sp.name)} (${escapeHtml(sp.school || 'Truco')})</option>`
+        ).join('');
+        const level1Opts = (selectedId) => miOptions.level1Spells.map(sp =>
+          `<option value="${escapeHtml(sp.id)}" ${selectedId === sp.id ? 'selected' : ''}>${escapeHtml(sp.name)} (${escapeHtml(sp.school || 'Nv 1')})</option>`
+        ).join('');
+
+        fieldsHtml += `
+          <div class="p-2 rounded bg-black bg-opacity-40 border border-secondary">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-2">
+              <span class="small text-warning fw-bold">✨ Conjuros de Iniciado en Magia</span>
+              <span class="badge bg-info text-dark" style="font-size: 0.68rem;">Lista de ${escapeHtml(miConfig.className)} (D&amp;D 5.5 — 2 Trucos + 1 Nv 1)</span>
+            </div>
+            <div class="row g-2">
+              <div class="col-12 col-sm-6">
+                <label class="form-label small text-warning fw-bold mb-1" for="feat-mi-ability">Aptitud de Lanzamiento:</label>
+                <select id="feat-mi-ability" class="form-select form-select-sm bg-dark text-warning fw-bold border-secondary">
+                  ${miAbilityOptions.map(ab => `<option value="${ab.key}" ${normMi.spellcastingAbility === ab.key ? 'selected' : ''}>${ab.label}</option>`).join('')}
+                </select>
+              </div>
+              <div class="col-12 col-sm-6">
+                <label class="form-label small text-warning fw-bold mb-1" for="feat-mi-level1">Conjuro Nv 1 (1× gratis/desc. largo):</label>
+                <select id="feat-mi-level1" class="form-select form-select-sm bg-dark text-light border-secondary">
+                  ${level1Opts(normMi.level1Spell)}
+                </select>
+              </div>
+              <div class="col-12 col-sm-6">
+                <label class="form-label small text-secondary fw-bold mb-1" for="feat-mi-cantrip-1">1º Truco (Nivel 0):</label>
+                <select id="feat-mi-cantrip-1" class="form-select form-select-sm bg-dark text-light border-secondary">
+                  ${cantripOpts(normMi.cantrips[0])}
+                </select>
+              </div>
+              <div class="col-12 col-sm-6">
+                <label class="form-label small text-secondary fw-bold mb-1" for="feat-mi-cantrip-2">2º Truco (Nivel 0):</label>
+                <select id="feat-mi-cantrip-2" class="form-select form-select-sm bg-dark text-light border-secondary">
+                  ${cantripOpts(normMi.cantrips[1])}
+                </select>
+              </div>
+            </div>
+            <div id="feat-mi-preview" class="mt-2 p-2 rounded bg-dark border border-secondary small text-secondary"></div>
+          </div>
+        `;
+      } else if (feat.id === 'fey_touched' || feat.id === 'shadow_touched') {
         const curSpell = rawChoice.chosenSpell || (Array.isArray(rawChoice.chosenSpells) ? rawChoice.chosenSpells.join(', ') : '') || '';
         fieldsHtml += `
           <div class="p-2 rounded bg-black bg-opacity-40 border border-secondary">
@@ -5372,6 +5428,54 @@ export class CharacterSheetModule {
           Esta dote no requiere configuraciones adicionales.
         </div>
       `;
+
+      if (miConfig && miOptions) {
+        const c1Sel = fieldsContainer.querySelector('#feat-mi-cantrip-1');
+        const c2Sel = fieldsContainer.querySelector('#feat-mi-cantrip-2');
+        const l1Sel = fieldsContainer.querySelector('#feat-mi-level1');
+        const previewEl = fieldsContainer.querySelector('#feat-mi-preview');
+        let prevC1 = c1Sel?.value || '';
+        let prevC2 = c2Sel?.value || '';
+
+        const updateMiPreview = () => {
+          if (!previewEl) return;
+          const selected = [
+            { tag: 'Truco 1', sp: miOptions.cantrips.find(s => s.id === c1Sel?.value) },
+            { tag: 'Truco 2', sp: miOptions.cantrips.find(s => s.id === c2Sel?.value) },
+            { tag: 'Nv 1', sp: miOptions.level1Spells.find(s => s.id === l1Sel?.value) }
+          ].filter(item => item.sp);
+          previewEl.innerHTML = selected.map(({ tag, sp }) => {
+            const desc = String(sp.description || '').trim();
+            const shortDesc = desc.length > 130 ? `${desc.slice(0, 127)}...` : desc;
+            return `<div class="mb-1"><strong class="text-warning">${escapeHtml(tag)}: ${escapeHtml(sp.name)}</strong> <span class="text-info">(${escapeHtml(sp.school || '-')}, ${escapeHtml(sp.castingTime || '-')}, ${escapeHtml(sp.range || '-')})</span><div class="text-secondary" style="font-size: 0.72rem;">${escapeHtml(shortDesc)}</div></div>`;
+          }).join('');
+        };
+
+        const ensureDistinctCantrip = (changedSel, otherSel, prevChangedVal) => {
+          if (!changedSel || !otherSel || changedSel.value !== otherSel.value) return;
+          if (prevChangedVal && prevChangedVal !== changedSel.value && Array.from(otherSel.options).some(o => o.value === prevChangedVal)) {
+            otherSel.value = prevChangedVal;
+          } else {
+            const fallback = miOptions.cantrips.find(s => s.id !== changedSel.value);
+            if (fallback) otherSel.value = fallback.id;
+          }
+        };
+
+        c1Sel?.addEventListener('change', () => {
+          ensureDistinctCantrip(c1Sel, c2Sel, prevC1);
+          prevC1 = c1Sel.value;
+          prevC2 = c2Sel?.value || '';
+          updateMiPreview();
+        });
+        c2Sel?.addEventListener('change', () => {
+          ensureDistinctCantrip(c2Sel, c1Sel, prevC2);
+          prevC1 = c1Sel?.value || '';
+          prevC2 = c2Sel.value;
+          updateMiPreview();
+        });
+        l1Sel?.addEventListener('change', updateMiPreview);
+        updateMiPreview();
+      }
     }
 
     form.onsubmit = (e) => {
@@ -5418,6 +5522,32 @@ export class CharacterSheetModule {
         const elementSelect = fieldsContainer.querySelector('#feat-choice-element');
         const saveSelect = fieldsContainer.querySelector('#feat-choice-save');
         const spellInput = fieldsContainer.querySelector('#feat-choice-spell');
+        const miAbilitySel = fieldsContainer.querySelector('#feat-mi-ability');
+        const miC1Sel = fieldsContainer.querySelector('#feat-mi-cantrip-1');
+        const miC2Sel = fieldsContainer.querySelector('#feat-mi-cantrip-2');
+        const miLvl1Sel = fieldsContainer.querySelector('#feat-mi-level1');
+        const miConfigSubmit = getMagicInitiateClassFromFeat(feat.id || feat.name);
+        let miData = null;
+
+        if (miConfigSubmit && miAbilitySel && miC1Sel && miC2Sel && miLvl1Sel) {
+          const miOpts = getMagicInitiateSpellOptions(miConfigSubmit.featId);
+          const c1 = miC1Sel.value;
+          let c2 = miC2Sel.value;
+          if (c2 === c1) {
+            c2 = miOpts.cantrips.find(s => s.id !== c1)?.id || c2;
+          }
+          const lvl1 = miLvl1Sel.value;
+          const c1Name = miOpts.cantrips.find(s => s.id === c1)?.name || c1;
+          const c2Name = miOpts.cantrips.find(s => s.id === c2)?.name || c2;
+          const lvl1Name = miOpts.level1Spells.find(s => s.id === lvl1)?.name || lvl1;
+          miData = {
+            magicInitiateClass: miConfigSubmit.classId,
+            spellcastingAbility: miAbilitySel.value,
+            cantrips: [c1, c2],
+            level1Spell: lvl1,
+            chosenSpells: [c1Name, c2Name, lvl1Name]
+          };
+        }
 
         if (feat.sourceType === 'classAsi' && feat.classId && feat.choiceKey) {
           if (!activeChar.classAsiChoices) activeChar.classAsiChoices = {};
@@ -5443,11 +5573,18 @@ export class CharacterSheetModule {
           if (skillExpSelect) updated.skillExpertExpertise = skillExpSelect.value;
           if (elementSelect) updated.chosenElement = elementSelect.value;
           if (saveSelect) updated.chosenSave = saveSelect.value;
-          if (spellInput) updated.chosenSpell = spellInput.value;
+          if (miData) {
+            Object.assign(updated, miData);
+            delete updated.chosenSpell;
+          } else if (spellInput) {
+            updated.chosenSpell = spellInput.value;
+          }
 
           activeChar.classAsiChoices[feat.classId][feat.choiceKey] = updated;
           activeChar[`${feat.classId}_${feat.choiceKey}`] = updated;
-          activeChar[feat.choiceKey] = updated;
+          if (feat.classId === activeChar.classId || (Array.isArray(activeChar.classes) && activeChar.classes[0]?.classId === feat.classId)) {
+            activeChar[feat.choiceKey] = updated;
+          }
         } else if (feat.sourceType === 'origin') {
           if (!activeChar.originFeatChoices || typeof activeChar.originFeatChoices !== 'object') {
             activeChar.originFeatChoices = {};
@@ -5460,7 +5597,11 @@ export class CharacterSheetModule {
             activeChar.originFeatChoices.chosenTool = toolSelect.value;
             activeChar.artisanToolsChoice = toolSelect.value;
           }
-          if (spellInput) {
+          if (miData) {
+            Object.assign(activeChar.originFeatChoices, miData);
+            delete activeChar.originFeatChoices.chosenSpell;
+            delete activeChar.magicInitiateSpells;
+          } else if (spellInput) {
             activeChar.originFeatChoices.chosenSpell = spellInput.value;
           }
         } else if (feat.sourceType === 'species') {
@@ -5472,17 +5613,35 @@ export class CharacterSheetModule {
             activeChar.speciesOriginFeatChoices.chosenAbilityBonus = { [chosenAb]: 1 };
           }
           if (toolSelect) activeChar.speciesOriginFeatChoices.chosenTool = toolSelect.value;
-          if (spellInput) activeChar.speciesOriginFeatChoices.chosenSpell = spellInput.value;
+          if (miData) {
+            Object.assign(activeChar.speciesOriginFeatChoices, miData);
+            delete activeChar.speciesOriginFeatChoices.chosenSpell;
+          } else if (spellInput) {
+            activeChar.speciesOriginFeatChoices.chosenSpell = spellInput.value;
+          }
         } else if (feat.sourceType === 'additionalFeat') {
           if (Array.isArray(activeChar.feats)) {
-            const fItem = activeChar.feats.find(f => (typeof f === 'string' ? f : (f.id || f.featId)) === feat.id);
-            if (fItem && typeof fItem === 'object') {
-              if (chosenAb) {
-                fItem.chosenAbility = chosenAb;
-                fItem.chosenAbilityBonus = { [chosenAb]: 1 };
+            const fIdxMatch = activeChar.feats.findIndex(f => (typeof f === 'string' ? f : (f?.id || f?.featId)) === feat.id);
+            if (fIdxMatch >= 0) {
+              const curEntry = activeChar.feats[fIdxMatch];
+              if (typeof curEntry === 'string' && miData) {
+                activeChar.feats[fIdxMatch] = { id: feat.id, featId: feat.id, ...miData };
+              } else if (curEntry && typeof curEntry === 'object') {
+                if (chosenAb) {
+                  curEntry.chosenAbility = chosenAb;
+                  curEntry.chosenAbilityBonus = { [chosenAb]: 1 };
+                }
+                if (miData) {
+                  Object.assign(curEntry, miData);
+                  delete curEntry.chosenSpell;
+                }
               }
             }
           }
+        }
+
+        if (miData) {
+          syncCharacterMagicInitiateSpells(activeChar);
         }
       }
 

@@ -3122,6 +3122,309 @@ function getCharacterVisionSense(char) {
   return 'Visión Normal';
 }
 
+const MAGIC_INITIATE_CONFIGS = {
+  iniciado_magia_clerigo: {
+    featId: 'iniciado_magia_clerigo',
+    classId: 'clerigo',
+    className: 'Clérigo',
+    defaultCantrips: ['llama_sagrada', 'piedad_moribundos'],
+    defaultLevel1: 'curar_heridas',
+    defaultAbility: 'wis'
+  },
+  iniciado_magia_druida: {
+    featId: 'iniciado_magia_druida',
+    classId: 'druida',
+    className: 'Druida',
+    defaultCantrips: ['guia', 'druidismo'],
+    defaultLevel1: 'enredo',
+    defaultAbility: 'wis'
+  },
+  iniciado_magia_mago: {
+    featId: 'iniciado_magia_mago',
+    classId: 'mago',
+    className: 'Mago',
+    defaultCantrips: ['descarga_fuego', 'mano_mago'],
+    defaultLevel1: 'escudo',
+    defaultAbility: 'int'
+  }
+};
+
+function getMagicInitiateClassFromFeat(featIdOrName) {
+  if (!featIdOrName) return null;
+  const featDef = getFeatById(featIdOrName);
+  if (featDef?.id && MAGIC_INITIATE_CONFIGS[featDef.id]) {
+    return { ...MAGIC_INITIATE_CONFIGS[featDef.id], defaultCantrips: [...MAGIC_INITIATE_CONFIGS[featDef.id].defaultCantrips] };
+  }
+  const normalized = String(featIdOrName).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (normalized.includes('iniciado') && normalized.includes('clerigo')) {
+    return { ...MAGIC_INITIATE_CONFIGS.iniciado_magia_clerigo, defaultCantrips: [...MAGIC_INITIATE_CONFIGS.iniciado_magia_clerigo.defaultCantrips] };
+  }
+  if (normalized.includes('iniciado') && normalized.includes('druida')) {
+    return { ...MAGIC_INITIATE_CONFIGS.iniciado_magia_druida, defaultCantrips: [...MAGIC_INITIATE_CONFIGS.iniciado_magia_druida.defaultCantrips] };
+  }
+  if (normalized.includes('iniciado') && normalized.includes('mago')) {
+    return { ...MAGIC_INITIATE_CONFIGS.iniciado_magia_mago, defaultCantrips: [...MAGIC_INITIATE_CONFIGS.iniciado_magia_mago.defaultCantrips] };
+  }
+  return null;
+}
+
+function getMagicInitiateSpellOptions(featIdOrName) {
+  const config = getMagicInitiateClassFromFeat(featIdOrName);
+  if (!config) {
+    return { config: null, cantrips: [], level1Spells: [] };
+  }
+  const sortEs = (a, b) => (a.name || '').localeCompare(b.name || '', 'es');
+  const cantrips = DND55_CANONICAL_SPELLS
+    .filter(s => s.level === 0 && Array.isArray(s.classes) && s.classes.includes(config.classId))
+    .slice()
+    .sort(sortEs);
+  const level1Spells = DND55_CANONICAL_SPELLS
+    .filter(s => s.level === 1 && Array.isArray(s.classes) && s.classes.includes(config.classId))
+    .slice()
+    .sort(sortEs);
+  return { config, cantrips, level1Spells };
+}
+
+function normalizeMagicInitiateChoice(rawChoice, featIdOrName) {
+  const { config, cantrips, level1Spells } = getMagicInitiateSpellOptions(featIdOrName);
+  if (!config) return null;
+
+  const normStr = (v) => String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  const matchInPool = (val, pool) => {
+    if (!val) return null;
+    const raw = String(val).trim();
+    const n = normStr(raw);
+    if (!n) return null;
+    const found = pool.find(sp =>
+      sp.id === raw ||
+      sp.id.toLowerCase() === raw.toLowerCase() ||
+      normStr(sp.name) === n ||
+      (Array.isArray(sp.aliases) && sp.aliases.some(a => normStr(a) === n))
+    );
+    return found ? found.id : null;
+  };
+
+  const src = (rawChoice && typeof rawChoice === 'object') ? rawChoice : {};
+  const validAbilities = ['int', 'wis', 'cha'];
+  const spellcastingAbility = validAbilities.includes(src.spellcastingAbility)
+    ? src.spellcastingAbility
+    : config.defaultAbility;
+
+  const legacyTokens = [];
+  if (Array.isArray(src.chosenSpells)) {
+    legacyTokens.push(...src.chosenSpells);
+  }
+  if (typeof src.chosenSpell === 'string' && src.chosenSpell.trim()) {
+    legacyTokens.push(...src.chosenSpell.split(',').map(s => s.trim()).filter(Boolean));
+  }
+
+  const chosenCantrips = [];
+  if (Array.isArray(src.cantrips)) {
+    src.cantrips.forEach(c => {
+      const m = matchInPool(c, cantrips);
+      if (m && !chosenCantrips.includes(m)) chosenCantrips.push(m);
+    });
+  }
+  if (chosenCantrips.length < 2 && legacyTokens.length > 0) {
+    legacyTokens.forEach(tok => {
+      if (chosenCantrips.length >= 2) return;
+      const m = matchInPool(tok, cantrips);
+      if (m && !chosenCantrips.includes(m)) chosenCantrips.push(m);
+    });
+  }
+  for (const defId of config.defaultCantrips) {
+    if (chosenCantrips.length >= 2) break;
+    const m = matchInPool(defId, cantrips);
+    if (m && !chosenCantrips.includes(m)) chosenCantrips.push(m);
+  }
+  for (const sp of cantrips) {
+    if (chosenCantrips.length >= 2) break;
+    if (!chosenCantrips.includes(sp.id)) chosenCantrips.push(sp.id);
+  }
+
+  let level1Spell = matchInPool(src.level1Spell, level1Spells);
+  if (!level1Spell && legacyTokens.length > 0) {
+    for (const tok of legacyTokens) {
+      const m = matchInPool(tok, level1Spells);
+      if (m) {
+        level1Spell = m;
+        break;
+      }
+    }
+  }
+  if (!level1Spell) {
+    level1Spell = matchInPool(config.defaultLevel1, level1Spells) || level1Spells[0]?.id || config.defaultLevel1;
+  }
+
+  return {
+    featId: config.featId,
+    classId: config.classId,
+    className: config.className,
+    spellcastingAbility,
+    cantrips: chosenCantrips.slice(0, 2),
+    level1Spell
+  };
+}
+
+function getCharacterMagicInitiateInstances(character) {
+  if (!character) return [];
+  const instances = [];
+
+  // 1. Dote de Origen (Trasfondo)
+  const bgDef = DND55_BACKGROUNDS.find(b => b.id === character.backgroundId);
+  const bgFeat = character.originFeat || character.customBackground?.originFeat || (character.backgroundId !== 'personalizado' ? (bgDef?.originFeat || '') : '');
+  const originCfg = getMagicInitiateClassFromFeat(bgFeat);
+  if (originCfg) {
+    const rawChoice = character.originFeatChoices || (Array.isArray(character.magicInitiateSpells) ? { chosenSpells: character.magicInitiateSpells } : null);
+    instances.push({
+      sourceKey: 'origin',
+      sourceLabel: `Trasfondo: Iniciado en Magia (${originCfg.className})`,
+      config: originCfg,
+      normalized: normalizeMagicInitiateChoice(rawChoice, originCfg.featId)
+    });
+  }
+
+  // 2. Dote de Especie (Humano: Versátil)
+  if (character.speciesId === 'humano' && character.speciesOriginFeat) {
+    const spCfg = getMagicInitiateClassFromFeat(character.speciesOriginFeat);
+    if (spCfg) {
+      instances.push({
+        sourceKey: 'species',
+        sourceLabel: `Especie (Humano): Iniciado en Magia (${spCfg.className})`,
+        config: spCfg,
+        normalized: normalizeMagicInitiateChoice(character.speciesOriginFeatChoices, spCfg.featId)
+      });
+    }
+  }
+
+  // 3. Dotes de Nivel / ASI (Nivel 4+)
+  const charClasses = getCharacterClasses(character);
+  charClasses.forEach((c, cIdx) => {
+    const levelKeys = getCharacterAsiLevels(c.classId);
+    levelKeys.forEach(({ key, lvl }) => {
+      if ((c.level || 1) < lvl) return;
+      const choice = character.classAsiChoices?.[c.classId]?.[key] ||
+        character[`${c.classId}_${key}`] ||
+        (cIdx === 0 ? character[key] : null);
+      if (!choice || (choice.type !== 'feat' && !choice.featId)) return;
+      const fId = choice.featId || choice.id;
+      const asiCfg = getMagicInitiateClassFromFeat(fId);
+      if (asiCfg) {
+        instances.push({
+          sourceKey: `classAsi:${c.classId}:${key}`,
+          sourceLabel: `Dote (Nv ${lvl}): Iniciado en Magia (${asiCfg.className})`,
+          config: asiCfg,
+          normalized: normalizeMagicInitiateChoice(choice, asiCfg.featId)
+        });
+      }
+    });
+  });
+
+  // 4. Dotes adicionales (character.feats)
+  if (Array.isArray(character.feats)) {
+    character.feats.forEach(f => {
+      const fId = typeof f === 'string' ? f : (f?.id || f?.featId);
+      const addCfg = getMagicInitiateClassFromFeat(fId);
+      if (!addCfg) return;
+      const sourceKey = `additional:${addCfg.featId}`;
+      if (instances.some(inst => inst.sourceKey === sourceKey || inst.config.featId === addCfg.featId)) return;
+      instances.push({
+        sourceKey,
+        sourceLabel: `Dote: Iniciado en Magia (${addCfg.className})`,
+        config: addCfg,
+        normalized: normalizeMagicInitiateChoice(typeof f === 'object' ? f : null, addCfg.featId)
+      });
+    });
+  }
+
+  return instances;
+}
+
+function syncCharacterMagicInitiateSpells(character) {
+  if (!character) return false;
+  if (!Array.isArray(character.spells)) {
+    character.spells = [];
+  }
+
+  const savedMeta = new Map();
+  const rememberMeta = (sp) => {
+    if (!sp || typeof sp !== 'object') return;
+    if (!sp.isAttackSpell && !sp.castAtLevel && !sp.customDamage) return;
+    const meta = {};
+    if (sp.isAttackSpell) meta.isAttackSpell = true;
+    if (sp.castAtLevel) meta.castAtLevel = sp.castAtLevel;
+    if (sp.customDamage) meta.customDamage = sp.customDamage;
+    if (sp.id) savedMeta.set(String(sp.id).toLowerCase().trim(), meta);
+    if (sp.name) savedMeta.set(String(sp.name).toLowerCase().trim(), meta);
+  };
+
+  character.spells.forEach(rememberMeta);
+
+  const isOldMiInnate = (sp) => (
+    typeof sp === 'object' &&
+    sp !== null &&
+    Boolean(sp.isInnate) &&
+    (Boolean(sp.magicInitiateSource) || String(sp.source || '').toLowerCase().includes('iniciado en magia'))
+  );
+
+  const beforeJson = JSON.stringify(character.spells);
+  const filteredSpells = character.spells.filter(sp => !isOldMiInnate(sp));
+
+  const buildSpellEntry = (spellId, inst, extraProps = {}) => {
+    const raw = String(spellId || '').toLowerCase().trim();
+    const canon = DND55_CANONICAL_SPELLS.find(c =>
+      c.id === raw ||
+      c.name.toLowerCase() === raw ||
+      (Array.isArray(c.aliases) && c.aliases.some(a => a.toLowerCase() === raw))
+    );
+    const base = canon ? { ...canon } : {
+      id: raw.replace(/\s+/g, '_'),
+      name: spellId,
+      level: extraProps.level || 0,
+      school: 'Transmutación',
+      castingTime: '1 acción',
+      range: 'Toque',
+      components: 'V, S',
+      duration: 'Instantáneo',
+      description: `Conjuro concedido por ${inst.sourceLabel}.`
+    };
+    const meta = savedMeta.get((base.id || '').toLowerCase().trim()) || savedMeta.get((base.name || '').toLowerCase().trim()) || {};
+    return {
+      ...base,
+      ...meta,
+      ...extraProps,
+      source: inst.sourceLabel,
+      isInnate: true,
+      isPrepared: true,
+      magicInitiateSource: inst.sourceKey,
+      magicInitiateClass: inst.normalized.classId,
+      ability: inst.normalized.spellcastingAbility
+    };
+  };
+
+  const instances = getCharacterMagicInitiateInstances(character);
+  instances.forEach(inst => {
+    const toAdd = [
+      ...inst.normalized.cantrips.map(cId => buildSpellEntry(cId, inst)),
+      buildSpellEntry(inst.normalized.level1Spell, inst, { freeCastPerLongRest: true })
+    ];
+    toAdd.forEach(spObj => {
+      const alreadyHas = filteredSpells.some(existing => {
+        const eName = typeof existing === 'string' ? existing : (existing?.name || existing?.id || '');
+        const eId = typeof existing === 'object' && existing !== null ? (existing.id || '') : '';
+        return eName.toLowerCase().trim() === (spObj.name || '').toLowerCase().trim() ||
+          (spObj.id && eId && eId.toLowerCase().trim() === spObj.id.toLowerCase().trim());
+      });
+      if (!alreadyHas) {
+        filteredSpells.push(spObj);
+      }
+    });
+  });
+
+  character.spells = filteredSpells;
+  return JSON.stringify(character.spells) !== beforeJson;
+}
+
 function getInnateSpellsForCharacter(character) {
   if (!character) return [];
   const charLevel = Number(character.level) || 1;
@@ -3212,26 +3515,25 @@ function getInnateSpellsForCharacter(character) {
   }
 
   // --- 2. CONJUROS POR TRASFONDO Y DOTES DE ORIGEN (D&D 5.5 PHB 2024) ---
-  const bgDef = DND55_BACKGROUNDS.find(b => b.id === character.backgroundId);
-  const bgFeat = character.originFeat || character.customBackground?.originFeat || (character.backgroundId !== 'personalizado' ? (bgDef?.originFeat || '') : '');
-  const humFeat = character.speciesId === 'humano' ? (character.speciesOriginFeat || '') : '';
-  const allFeatQueries = [bgFeat, humFeat].filter(Boolean).map(f => f.toLowerCase());
-
-  if (allFeatQueries.some(f => f.includes('iniciado en magia (clérigo)') || f.includes('iniciado en magia (clerigo)') || f.includes('iniciado_magia_clerigo'))) {
-    addSpell('llama_sagrada', 'Trasfondo: Iniciado en Magia (Clérigo)');
-    addSpell('piedad_moribundos', 'Trasfondo: Iniciado en Magia (Clérigo)');
-    addSpell('curar_heridas', 'Trasfondo: Iniciado en Magia (Clérigo)');
-  }
-  if (allFeatQueries.some(f => f.includes('iniciado en magia (druida)') || f.includes('iniciado_magia_druida'))) {
-    addSpell('guia', 'Trasfondo: Iniciado en Magia (Druida)');
-    addSpell('druidismo', 'Trasfondo: Iniciado en Magia (Druida)');
-    addSpell('enredo', 'Trasfondo: Iniciado en Magia (Druida)');
-  }
-  if (allFeatQueries.some(f => f.includes('iniciado en magia (mago)') || f.includes('iniciado_magia_mago'))) {
-    addSpell('descarga_fuego', 'Trasfondo: Iniciado en Magia (Mago)');
-    addSpell('mano_mago', 'Trasfondo: Iniciado en Magia (Mago)');
-    addSpell('escudo', 'Trasfondo: Iniciado en Magia (Mago)');
-  }
+  const miInstances = getCharacterMagicInitiateInstances(character);
+  miInstances.forEach(inst => {
+    const { sourceKey, sourceLabel, normalized } = inst;
+    normalized.cantrips.forEach(cId => {
+      addSpell(cId, sourceLabel, {
+        ability: normalized.spellcastingAbility,
+        magicInitiateSource: sourceKey,
+        magicInitiateClass: normalized.classId
+      });
+    });
+    if (normalized.level1Spell) {
+      addSpell(normalized.level1Spell, sourceLabel, {
+        ability: normalized.spellcastingAbility,
+        magicInitiateSource: sourceKey,
+        magicInitiateClass: normalized.classId,
+        freeCastPerLongRest: true
+      });
+    }
+  });
 
   // Dotes generales de conjuros (PHB 2024)
   if (characterHasFeat(character, 'tocado_hadas') || characterHasFeat(character, 'fey_touched') || characterHasFeat(character, 'tocado por las hadas')) {
@@ -3379,7 +3681,8 @@ function calculateSpellcasting(char) {
     // D&D 5.5: Para conjuros innatos (especie / trasfondo / dotes de origen) sin clase mágica,
     // la característica es Int, Sab o Car (la más alta o char.spellcastingAbility)
     const mentalAbilities = ['int', 'wis', 'cha'];
-    let chosenAbility = char.spellcastingAbility || char.innateSpellcastingAbility;
+    const miAbility = getCharacterMagicInitiateInstances(char)[0]?.normalized?.spellcastingAbility;
+    let chosenAbility = char.spellcastingAbility || char.innateSpellcastingAbility || miAbility;
     if (!chosenAbility || !mentalAbilities.includes(chosenAbility)) {
       chosenAbility = mentalAbilities.reduce((best, ab) => {
         return (scores[ab] > scores[best]) ? ab : best;
@@ -3764,10 +4067,22 @@ function getResolvedFeatsForCharacter(character) {
   if (!character) return [];
   const feats = [];
 
+  const resolveSpellLabel = (idOrName) => {
+    if (!idOrName) return '';
+    const raw = String(idOrName).toLowerCase().trim();
+    const canon = DND55_CANONICAL_SPELLS.find(c =>
+      c.id === raw ||
+      c.name.toLowerCase() === raw ||
+      (Array.isArray(c.aliases) && c.aliases.some(a => a.toLowerCase() === raw))
+    );
+    return canon?.name || idOrName;
+  };
+
   // Helper para formatear elecciones de una dote o ASI
   const extractFeatChoices = (choiceObj, featDef) => {
     if (!choiceObj || typeof choiceObj !== 'object') return [];
     const choices = [];
+    const miCfg = getMagicInitiateClassFromFeat(featDef?.id || choiceObj?.featId);
 
     // 1. Característica aumentada (+1 en dotes generales o +2 / +1+1 en ASI)
     if (choiceObj.type === 'asi' && choiceObj.chosenAbilityScores) {
@@ -3815,11 +4130,20 @@ function getResolvedFeatsForCharacter(character) {
     }
 
     // 5. Conjuros elegidos (Iniciado en magia, Tocado por las hadas, Tocado por las sombras, etc.)
-    if (choiceObj.chosenSpell) {
-      choices.push(`Conjuro elegido: ${choiceObj.chosenSpell}`);
-    }
-    if (Array.isArray(choiceObj.chosenSpells) && choiceObj.chosenSpells.length > 0) {
-      choices.push(`Conjuros elegidos: ${choiceObj.chosenSpells.join(', ')}`);
+    if (miCfg) {
+      const norm = normalizeMagicInitiateChoice(choiceObj, miCfg.featId);
+      if (norm) {
+        choices.push(`Aptitud mágica: ${getAbilityFullName(norm.spellcastingAbility)} (${getAbilityShortName(norm.spellcastingAbility)})`);
+        choices.push(`Trucos (${miCfg.className}): ${norm.cantrips.map(resolveSpellLabel).join(', ')}`);
+        choices.push(`Conjuro Nv 1 (${miCfg.className}): ${resolveSpellLabel(norm.level1Spell)} (1× gratis/descanso largo)`);
+      }
+    } else {
+      if (choiceObj.chosenSpell) {
+        choices.push(`Conjuro elegido: ${choiceObj.chosenSpell}`);
+      }
+      if (Array.isArray(choiceObj.chosenSpells) && choiceObj.chosenSpells.length > 0) {
+        choices.push(`Conjuros elegidos: ${choiceObj.chosenSpells.join(', ')}`);
+      }
     }
 
     // 6. Elemento elegido (Adepto Elemental)
@@ -3853,8 +4177,12 @@ function getResolvedFeatsForCharacter(character) {
   const effectiveOriginFeat = character.originFeat || character.customBackground?.originFeat;
   if (effectiveOriginFeat) {
     const featDef = getFeatById(effectiveOriginFeat);
+    const originMiCfg = getMagicInitiateClassFromFeat(featDef?.id || effectiveOriginFeat);
     const originChoices = [];
-    if (character.originFeatChoices) {
+    if (originMiCfg) {
+      const rawMi = character.originFeatChoices || (Array.isArray(character.magicInitiateSpells) ? { chosenSpells: character.magicInitiateSpells } : {});
+      originChoices.push(...extractFeatChoices(rawMi, featDef || { id: originMiCfg.featId }));
+    } else if (character.originFeatChoices) {
       if (typeof character.originFeatChoices === 'object') {
         originChoices.push(...extractFeatChoices(character.originFeatChoices, featDef));
       } else if (typeof character.originFeatChoices === 'string') {
@@ -3863,9 +4191,6 @@ function getResolvedFeatsForCharacter(character) {
     }
     if (featDef?.id === 'artesano' && character.artisanToolsChoice) {
       originChoices.push(`Herramientas: ${character.artisanToolsChoice}`);
-    }
-    if (featDef?.id?.startsWith('iniciado_magia') && character.magicInitiateSpells) {
-      originChoices.push(`Conjuros: ${character.magicInitiateSpells.join(', ')}`);
     }
 
     feats.push({
@@ -3880,13 +4205,14 @@ function getResolvedFeatsForCharacter(character) {
       rawChoice: character.originFeatChoices,
       featDef: featDef,
       isEditable: Boolean(
-        featDef && (
+        originMiCfg ||
+        (featDef && (
           (Array.isArray(featDef.allowedAbilities) && featDef.allowedAbilities.length > 0) ||
           featDef.id === 'artesano' ||
           featDef.id?.startsWith('iniciado_magia') ||
           featDef.id === 'experto_habilidades' ||
           featDef.id === 'habil'
-        )
+        ))
       )
     });
   }
@@ -3894,8 +4220,11 @@ function getResolvedFeatsForCharacter(character) {
   // 2. DOTE DE ESPECIE (Humano: Versátil)
   if (character.speciesId === 'humano' && character.speciesOriginFeat) {
     const featDef = getFeatById(character.speciesOriginFeat);
+    const speciesMiCfg = getMagicInitiateClassFromFeat(featDef?.id || character.speciesOriginFeat);
     const speciesChoices = [];
-    if (character.speciesOriginFeatChoices) {
+    if (speciesMiCfg) {
+      speciesChoices.push(...extractFeatChoices(character.speciesOriginFeatChoices || {}, featDef || { id: speciesMiCfg.featId }));
+    } else if (character.speciesOriginFeatChoices) {
       if (typeof character.speciesOriginFeatChoices === 'object') {
         speciesChoices.push(...extractFeatChoices(character.speciesOriginFeatChoices, featDef));
       } else if (typeof character.speciesOriginFeatChoices === 'string') {
@@ -3915,13 +4244,14 @@ function getResolvedFeatsForCharacter(character) {
       rawChoice: character.speciesOriginFeatChoices,
       featDef: featDef,
       isEditable: Boolean(
-        featDef && (
+        speciesMiCfg ||
+        (featDef && (
           (Array.isArray(featDef.allowedAbilities) && featDef.allowedAbilities.length > 0) ||
           featDef.id === 'artesano' ||
           featDef.id?.startsWith('iniciado_magia') ||
           featDef.id === 'experto_habilidades' ||
           featDef.id === 'habil'
-        )
+        ))
       )
     });
   }
@@ -3960,9 +4290,10 @@ function getResolvedFeatsForCharacter(character) {
       } else if (choice.type === 'feat' || choice.featId) {
         const featId = choice.featId || choice.id;
         const featDef = getFeatById(featId);
-        const featChoices = extractFeatChoices(choice, featDef);
+        const asiMiCfg = getMagicInitiateClassFromFeat(featDef?.id || featId);
+        const featChoices = extractFeatChoices(choice, featDef || (asiMiCfg ? { id: asiMiCfg.featId } : null));
         feats.push({
-          id: featId,
+          id: featDef?.id || featId,
           name: featDef?.name || getFeatName(featId) || featId,
           category: 'general',
           categoryLabel: `Dote General (${classPrefix}Nivel ${lvl}${isClassBonus ? ' - Adicional de Clase' : ''})`,
@@ -3975,8 +4306,14 @@ function getResolvedFeatsForCharacter(character) {
           rawChoice: choice,
           featDef: featDef,
           isEditable: Boolean(
+            asiMiCfg ||
             (featDef && Array.isArray(featDef.allowedAbilities) && featDef.allowedAbilities.length > 0) ||
-            featId === 'experto_habilidades' ||
+            featDef?.id === 'experto_habilidades' ||
+            featDef?.id?.startsWith('iniciado_magia') ||
+            featDef?.id === 'fey_touched' ||
+            featDef?.id === 'shadow_touched' ||
+            featDef?.id === 'artesano' ||
+            featDef?.id === 'habil' ||
             choice.chosenSkills ||
             choice.chosenSpell ||
             choice.chosenElement ||
@@ -3993,9 +4330,12 @@ function getResolvedFeatsForCharacter(character) {
       const fId = typeof f === 'string' ? f : (f.id || f.featId);
       if (!feats.some(existing => existing.id === fId)) {
         const featDef = getFeatById(fId);
-        const fChoices = typeof f === 'object' ? extractFeatChoices(f, featDef) : [];
+        const addMiCfg = getMagicInitiateClassFromFeat(featDef?.id || fId);
+        const fChoices = addMiCfg
+          ? extractFeatChoices(typeof f === 'object' ? f : {}, featDef || { id: addMiCfg.featId })
+          : (typeof f === 'object' ? extractFeatChoices(f, featDef) : []);
         feats.push({
-          id: fId,
+          id: featDef?.id || fId,
           name: featDef?.name || getFeatName(fId) || fId,
           category: featDef?.category || 'general',
           categoryLabel: featDef?.category === 'origin' ? 'Dote de Origen' : 'Dote General',
@@ -4004,7 +4344,10 @@ function getResolvedFeatsForCharacter(character) {
           sourceType: 'additionalFeat',
           rawChoice: typeof f === 'object' ? f : { featId: fId },
           featDef: featDef,
-          isEditable: Boolean(featDef && Array.isArray(featDef.allowedAbilities) && featDef.allowedAbilities.length > 0)
+          isEditable: Boolean(
+            addMiCfg ||
+            (featDef && Array.isArray(featDef.allowedAbilities) && featDef.allowedAbilities.length > 0)
+          )
         });
       }
     });
@@ -4621,18 +4964,20 @@ function getResolvedCharacterFeatures(character) {
           tDesc = `${sub.description} Puedes usar este rasgo ${pbLin} ${pbLin === 1 ? "vez" : "veces"} por descanso largo (bonificador de competencia).`;
         }
       }
+      if (character.speciesId === "humano" && t.name === "Diestro" && character.speciesSkillChoice) {
+        tName = `Diestro (${character.speciesSkillChoice})`;
+        tDesc = `${t.description} Habilidad elegida: ${character.speciesSkillChoice}.`;
+      }
+      if (character.speciesId === "humano" && t.name === "Versátil" && character.speciesOriginFeat) {
+        const featLabel = getFeatName(character.speciesOriginFeat) || character.speciesOriginFeat;
+        tName = `Versátil (${featLabel})`;
+        tDesc = `${t.description} Dote elegida: ${featLabel}.`;
+      }
       speciesTraits.push({
         name: tName,
         description: tDesc,
         source: speciesDef.name
       });
-    });
-  }
-  if (character.speciesId === "humano" && character.speciesSkillChoice) {
-    speciesTraits.push({
-      name: `Habilidad Adicional: ${character.speciesSkillChoice}`,
-      description: `Competencia adquirida gracias al rasgo Diestro de la especie humana.`,
-      source: "Humano (Diestro)"
     });
   }
   if (character.speciesId === "draconido" && character.dragonAncestry) {
@@ -5958,7 +6303,24 @@ function getConsumableTraitsForCharacter(character) {
       description: `Al finalizar un descanso corto o largo, tocas m\xFAsica para otorgar Inspiraci\xF3n Heroica a hasta ${pb} aliados. Descanso corto o largo.`
     });
   }
-  if (hasFeat("iniciado_magia") || hasFeat("iniciado en magia") || hasFeat("magic initiate") || hasFeat("iniciado")) {
+  const miInstances = getCharacterMagicInitiateInstances(character);
+  if (miInstances.length > 0) {
+    miInstances.forEach(inst => {
+      const lvl1Raw = String(inst.normalized.level1Spell || '').toLowerCase().trim();
+      const lvl1Canon = DND55_CANONICAL_SPELLS.find(c => c.id === lvl1Raw || c.name.toLowerCase() === lvl1Raw);
+      const lvl1Name = lvl1Canon?.name || inst.normalized.level1Spell;
+      traits.push({
+        name: miInstances.length > 1
+          ? `Iniciado en Magia (${inst.config.className}: ${lvl1Name})`
+          : `Iniciado en Magia (${lvl1Name} - Nv 1 Gratuito)`,
+        origin: "dotes",
+        maxUses: 1,
+        used: 0,
+        recovery: "largo",
+        description: `Lanzas ${lvl1Name} (lista de ${inst.config.className}, aptitud ${getAbilityShortName(inst.normalized.spellcastingAbility)}) una vez al día sin gastar espacio de conjuro. También puedes lanzarlo usando tus espacios de conjuro. Descanso largo.`
+      });
+    });
+  } else if (hasFeat("iniciado_magia") || hasFeat("iniciado en magia") || hasFeat("magic initiate")) {
     traits.push({
       name: "Iniciado en Magia (Conjuro Nv 1 Gratuito)",
       origin: "dotes",
@@ -6202,6 +6564,11 @@ export {
   getClassFeatureChoiceTitle,
   getClassFeatureChoices,
   getConsumableTraitsForCharacter,
+  getMagicInitiateClassFromFeat,
+  getMagicInitiateSpellOptions,
+  normalizeMagicInitiateChoice,
+  getCharacterMagicInitiateInstances,
+  syncCharacterMagicInitiateSpells,
   getInnateSpellsForCharacter,
   getFeatById,
   getFeatName,

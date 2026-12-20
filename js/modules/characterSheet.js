@@ -59,6 +59,11 @@ import {
   DND55_STANDARD_LANGUAGES,
   DND55_TOOL_PROFICIENCIES,
   getBackgroundToolGroups,
+  DND55_WARLOCK_INVOCATIONS,
+  getWarlockMaxInvocations,
+  warlockInvocationPrereqMet,
+  getCharacterWarlockInvocations,
+  syncCharacterWarlockInvocationSpells,
   DND55_CANONICAL_SPELLS,
   DND55_SCROLL_LEVEL_STATS,
   DND55_ARTIFACT_PROPERTIES,
@@ -81,6 +86,8 @@ import { downloadFilledDndPdf, createFilledDndPdfBlobUrl } from '../utils/pdfExp
 import { showToast, showConfirmModal } from '../utils/uiFeedback.js';
 import { rollDie } from '../utils/dice.js';
 import { generateMasterPanelAvatarFromUrl, isSafeAvatarDataUrl, isSafeExternalImageUrl } from '../utils/imageValidator.js';
+
+const sortEsBy = (arr, fn = (x) => x) => (arr || []).slice().sort((a, b) => String(fn(a) || '').localeCompare(String(fn(b) || ''), 'es'));
 
 export class CharacterSheetModule {
   constructor(containerId = 'sheet-container') {
@@ -481,7 +488,7 @@ export class CharacterSheetModule {
     const fullSpecies = sublineageName ? `${speciesName} (${sublineageName})` : speciesName;
     const backgroundName = getBackgroundName(char);
     const className = getClassName(char.classId);
-    const subclassName = getSubclassName(char.subclassId);
+    const subclassName = getSubclassName(getCharacterClasses(char)[0]?.subclassId);
     const fullClass = getCharacterFullClassTitle(char);
     const charClasses = getCharacterClasses(char);
     const isMulticlass = charClasses && charClasses.length > 1;
@@ -516,7 +523,7 @@ export class CharacterSheetModule {
         <div class="d-flex align-items-center gap-2">
           <span class="text-secondary small fw-bold">Personaje de Campaña:</span>
           <select id="sheet-char-select" class="form-select form-select-sm bg-dark border-secondary text-warning fw-bold" style="max-width: 280px;">
-            ${campaignChars.map(c => `
+            ${sortEsBy(campaignChars, c => c.name).map(c => `
               <option value="${escapeHtml(c.id)}" ${c.id === char.id ? 'selected' : ''}>
                 ${escapeHtml(c.name)} (${escapeHtml(getCharacterFullClassTitle(c))} nv${c.level})
               </option>
@@ -804,7 +811,7 @@ export class CharacterSheetModule {
                       <div class="d-flex align-items-center gap-1">
                         <select id="select-sheet-add-condition" class="form-select form-select-sm bg-dark border-secondary text-light py-0 px-2 pe-4" style="width: auto; max-width: 170px; height: 23px; font-size: 0.72rem;" ${availableCondDefs.length === 0 ? 'disabled' : ''}>
                           <option value="">+ Añadir Estado...</option>
-                          ${availableCondDefs.map(c => `<option value="${c.id}">${c.icon} ${escapeHtml(c.name)}</option>`).join('')}
+                          ${sortEsBy(availableCondDefs, c => c.name).map(c => `<option value="${c.id}">${c.icon} ${escapeHtml(c.name)}</option>`).join('')}
                         </select>
                         ${activeCondDefs.length > 0 ? `
                           <button type="button" id="btn-sheet-clear-conditions" class="btn btn-xs btn-outline-secondary py-0 px-1" style="font-size: 0.65rem; line-height: 1.2;" title="Quitar todos los estados">Limpiar</button>
@@ -1040,8 +1047,50 @@ export class CharacterSheetModule {
                   `).join('')}
                 ` : ''}
 
+                <!-- Invocaciones Sobrenaturales de Brujo (PHB 2024: Pactos incluidos como Invocaciones Nv 1+) -->
+                ${(() => {
+                  const warlockLvl = getClassLevel(char, 'brujo');
+                  if (warlockLvl < 1) return '';
+                  const maxInv = getWarlockMaxInvocations(warlockLvl);
+                  const invs = resolvedFeatures.warlockInvocations || [];
+                  return `
+                    <li class="pt-2 pb-1 border-top border-secondary border-opacity-25 mt-2 d-flex justify-content-between align-items-center gap-1">
+                      <span class="fw-bold text-uppercase" style="color: var(--rpg-gold); font-size: 0.8rem; letter-spacing: 0.5px; font-family: var(--font-title);">
+                        Invocaciones Sobrenaturales (${invs.length}/${maxInv})
+                      </span>
+                      <button type="button" id="btn-sheet-edit-invocations" class="btn btn-xs btn-outline-warning py-0 px-2 d-inline-flex align-items-center gap-1" title="Editar Invocaciones Sobrenaturales de Brujo">
+                        <i data-lucide="sliders" style="width: 11px; height: 11px;"></i> Editar
+                      </button>
+                    </li>
+                    ${invs.length > 0 ? invs.map(inv => `
+                      <li class="rpg-feat-card d-flex flex-column gap-1 mb-2" style="border-left: 3px solid var(--rpg-info, #0dcaf0);">
+                        <div class="d-flex justify-content-between align-items-start gap-1">
+                          <div>
+                            <span class="rpg-feat-title">${escapeHtml(inv.name)}</span>
+                            ${inv.isPact ? '<span class="badge bg-info text-dark ms-1">Pacto</span>' : ''}
+                          </div>
+                          <span class="badge bg-secondary text-light">Nv ${inv.minLevel}+</span>
+                        </div>
+                        <div class="rpg-feat-desc">${escapeHtml(inv.description)}</div>
+                      </li>
+                    `).join('') : `
+                      <li class="text-center py-2" style="color: var(--rpg-text-muted);">
+                        <em>Sin invocaciones elegidas. Pulsa <strong>Editar</strong> para seleccionarlas.</em>
+                      </li>
+                    `}
+                  `;
+                })()}
+
                 <!-- Estilos de Combate -->
-                ${(resolvedFeatures.fightingStyles?.length > 0 ? resolvedFeatures.fightingStyles : (resolvedFeatures.fightingStyle ? [resolvedFeatures.fightingStyle] : [])).map(fs => `
+                ${(resolvedFeatures.warlockInvocations && resolvedFeatures.warlockInvocations.length > 0) ? `
+                <div class="mt-1 mb-1 fw-bold" style="font-size: 8.5pt; color: #000000 !important;">Invocaciones Sobrenaturales de Brujo:</div>
+                ${resolvedFeatures.warlockInvocations.map(inv => `
+                  <div class="ps-2 py-0.5" style="font-size: 8pt; color: #212529 !important;">
+                    • <strong style="color: #8b0000 !important;">${escapeHtml(inv.name)}${inv.isPact ? ' (Pacto)' : ''}:</strong> ${escapeHtml(inv.description)}
+                  </div>
+                `).join('')}
+              ` : ''}
+              ${(resolvedFeatures.fightingStyles?.length > 0 ? resolvedFeatures.fightingStyles : (resolvedFeatures.fightingStyle ? [resolvedFeatures.fightingStyle] : [])).map(fs => `
                   <li class="rpg-feat-card d-flex flex-column gap-1 mb-2" style="border-left: 3px solid var(--rpg-gold-dark);">
                     <div class="d-flex justify-content-between align-items-start">
                       <div>
@@ -1699,16 +1748,16 @@ export class CharacterSheetModule {
             <div class="col-md-5">
               <label class="form-label small text-secondary">Categoría</label>
               <select id="input-item-category" class="form-select form-select-sm bg-dark text-light border-secondary">
-                <option value="equipo">Equipo de Aventurero</option>
-                <option value="herramientas">Herramientas / Útiles de Artesano</option>
-                <option value="pergamino">📜 Pergamino de Conjuro (Nivel 0-9 + Conjuro)</option>
-                <option value="sortilegio">✨ Sortilegio (Don Sobrenatural / Bastión DMG)</option>
-                <option value="pocion">🧪 Poción / Consumible</option>
-                <option value="armadura">Armadura Corporal</option>
-                <option value="escudo">Escudo</option>
                 <option value="arma">Arma</option>
-                <option value="objeto_magico">Objeto Mágico / Maravilloso / Varita / Bastón</option>
+                <option value="armadura">Armadura Corporal</option>
                 <option value="artefacto">👑 Artefacto Legendario</option>
+                <option value="equipo">Equipo de Aventurero</option>
+                <option value="escudo">Escudo</option>
+                <option value="herramientas">Herramientas / Útiles de Artesano</option>
+                <option value="objeto_magico">Objeto Mágico / Maravilloso / Varita / Bastón</option>
+                <option value="pergamino">📜 Pergamino de Conjuro (Nivel 0-9 + Conjuro)</option>
+                <option value="pocion">🧪 Poción / Consumible</option>
+                <option value="sortilegio">✨ Sortilegio (Don Sobrenatural / Bastión DMG)</option>
               </select>
             </div>
           </div>
@@ -1791,16 +1840,19 @@ export class CharacterSheetModule {
             <div class="col-4">
               <label class="form-label small text-secondary">Tipo de Daño</label>
               <select id="input-item-damage-type" class="form-select form-select-sm bg-secondary text-light border-dark">
-                <option value="Cortante">Cortante</option>
-                <option value="Perforante">Perforante</option>
+                <option value="Ácido">Ácido</option>
                 <option value="Contundente">Contundente</option>
-                <option value="Fuego">Fuego</option>
+                <option value="Cortante">Cortante</option>
                 <option value="Frío">Frío</option>
-                <option value="Relámpago">Relámpago</option>
-                <option value="Radiante">Radiante</option>
-                <option value="Necrótico">Necrótico</option>
-                <option value="Psíquico">Psíquico</option>
+                <option value="Fuego">Fuego</option>
                 <option value="Fuerza">Fuerza</option>
+                <option value="Necrótico">Necrótico</option>
+                <option value="Perforante">Perforante</option>
+                <option value="Psíquico">Psíquico</option>
+                <option value="Radiante">Radiante</option>
+                <option value="Relámpago">Relámpago</option>
+                <option value="Trueno">Trueno</option>
+                <option value="Veneno">Veneno</option>
               </select>
             </div>
             <div class="col-4">
@@ -1822,24 +1874,26 @@ export class CharacterSheetModule {
               <div class="row g-1 align-items-center mb-1">
                 <div class="col-5">
                   <select id="select-new-item-mod-target" class="form-select form-select-sm bg-secondary text-light border-dark">
-                    <option value="ac">Clase de Armadura (CA)</option>
-                    <option value="attackBonus">Ataque con Armas</option>
-                    <option value="damageBonus">Daño con Armas</option>
-                    <option value="unarmedAttack">Ataque sin Armas</option>
-                    <option value="unarmedDamage">Daño sin Armas</option>
-                    <option value="monkDc">CD de Rasgos de Monje</option>
-                    <option value="spellAttack">Ataque de Conjuro</option>
-                    <option value="spellDc">CD de Salvación de Conjuros</option>
-                    <option value="savingThrows">Tiradas de Salvación (Global)</option>
-                    <option value="initiative">Iniciativa</option>
-                    <option value="speed">Velocidad (metros)</option>
-                    <option value="hpMax">Puntos de Golpe Máximos</option>
-                    <option value="str">Fuerza (FUE)</option>
-                    <option value="dex">Destreza (DES)</option>
-                    <option value="con">Constitución (CON)</option>
-                    <option value="int">Inteligencia (INT)</option>
-                    <option value="wis">Sabiduría (SAB)</option>
-                    <option value="cha">Carisma (CAR)</option>
+                    ${sortEsBy([
+                      { v: 'attackBonus', l: 'Ataque con Armas' },
+                      { v: 'spellAttack', l: 'Ataque de Conjuro' },
+                      { v: 'unarmedAttack', l: 'Ataque sin Armas' },
+                      { v: 'cha', l: 'Carisma (CAR)' },
+                      { v: 'monkDc', l: 'CD de Rasgos de Monje' },
+                      { v: 'spellDc', l: 'CD de Salvación de Conjuros' },
+                      { v: 'ac', l: 'Clase de Armadura (CA)' },
+                      { v: 'con', l: 'Constitución (CON)' },
+                      { v: 'damageBonus', l: 'Daño con Armas' },
+                      { v: 'unarmedDamage', l: 'Daño sin Armas' },
+                      { v: 'dex', l: 'Destreza (DES)' },
+                      { v: 'str', l: 'Fuerza (FUE)' },
+                      { v: 'initiative', l: 'Iniciativa' },
+                      { v: 'int', l: 'Inteligencia (INT)' },
+                      { v: 'hpMax', l: 'Puntos de Golpe Máximos' },
+                      { v: 'wis', l: 'Sabiduría (SAB)' },
+                      { v: 'savingThrows', l: 'Tiradas de Salvación (Global)' },
+                      { v: 'speed', l: 'Velocidad (metros)' }
+                    ], x => x.l).map(x => `<option value="${x.v}">${x.l}</option>`).join('')}
                   </select>
                 </div>
                 <div class="col-3">
@@ -1901,7 +1955,7 @@ export class CharacterSheetModule {
                 <div class="input-group input-group-sm">
                   <select id="select-art-minor-ben" class="form-select form-select-sm bg-secondary text-light border-dark">
                     <option value="">-- Elegir Beneficio Menor --</option>
-                    ${(DND55_ARTIFACT_PROPERTIES?.minorBeneficial || []).map(p => `<option value="${p.id}">${p.name.replace(' (Beneficio Menor)', '')}</option>`).join('')}
+                    ${sortEsBy(DND55_ARTIFACT_PROPERTIES?.minorBeneficial || [], p => p.name).map(p => `<option value="${p.id}">${p.name.replace(' (Beneficio Menor)', '')}</option>`).join('')}
                   </select>
                   <button type="button" class="btn btn-outline-info btn-add-art-prop" data-prop-group="minorBeneficial" data-select-id="select-art-minor-ben" title="Añadir seleccionado">+</button>
                   <button type="button" class="btn btn-outline-warning btn-rand-art-prop" data-prop-group="minorBeneficial" title="Añadir Beneficio Menor al azar">🎲</button>
@@ -1913,7 +1967,7 @@ export class CharacterSheetModule {
                 <div class="input-group input-group-sm">
                   <select id="select-art-major-ben" class="form-select form-select-sm bg-secondary text-light border-dark">
                     <option value="">-- Elegir Beneficio Mayor --</option>
-                    ${(DND55_ARTIFACT_PROPERTIES?.majorBeneficial || []).map(p => `<option value="${p.id}">${p.name.replace(' (Beneficio Mayor)', '')}</option>`).join('')}
+                    ${sortEsBy(DND55_ARTIFACT_PROPERTIES?.majorBeneficial || [], p => p.name).map(p => `<option value="${p.id}">${p.name.replace(' (Beneficio Mayor)', '')}</option>`).join('')}
                   </select>
                   <button type="button" class="btn btn-outline-success btn-add-art-prop" data-prop-group="majorBeneficial" data-select-id="select-art-major-ben" title="Añadir seleccionado">+</button>
                   <button type="button" class="btn btn-outline-warning btn-rand-art-prop" data-prop-group="majorBeneficial" title="Añadir Beneficio Mayor al azar">🎲</button>
@@ -1925,7 +1979,7 @@ export class CharacterSheetModule {
                 <div class="input-group input-group-sm">
                   <select id="select-art-minor-det" class="form-select form-select-sm bg-secondary text-light border-dark">
                     <option value="">-- Elegir Perjuicio Menor --</option>
-                    ${(DND55_ARTIFACT_PROPERTIES?.minorDetrimental || []).map(p => `<option value="${p.id}">${p.name.replace(' (Perjuicio Menor)', '')}</option>`).join('')}
+                    ${sortEsBy(DND55_ARTIFACT_PROPERTIES?.minorDetrimental || [], p => p.name).map(p => `<option value="${p.id}">${p.name.replace(' (Perjuicio Menor)', '')}</option>`).join('')}
                   </select>
                   <button type="button" class="btn btn-outline-warning btn-add-art-prop" data-prop-group="minorDetrimental" data-select-id="select-art-minor-det" title="Añadir seleccionado">+</button>
                   <button type="button" class="btn btn-outline-secondary btn-rand-art-prop" data-prop-group="minorDetrimental" title="Añadir Perjuicio Menor al azar">🎲</button>
@@ -1937,7 +1991,7 @@ export class CharacterSheetModule {
                 <div class="input-group input-group-sm">
                   <select id="select-art-major-det" class="form-select form-select-sm bg-secondary text-light border-dark">
                     <option value="">-- Elegir Perjuicio Mayor --</option>
-                    ${(DND55_ARTIFACT_PROPERTIES?.majorDetrimental || []).map(p => `<option value="${p.id}">${p.name.replace(' (Perjuicio Mayor)', '')}</option>`).join('')}
+                    ${sortEsBy(DND55_ARTIFACT_PROPERTIES?.majorDetrimental || [], p => p.name).map(p => `<option value="${p.id}">${p.name.replace(' (Perjuicio Mayor)', '')}</option>`).join('')}
                   </select>
                   <button type="button" class="btn btn-outline-danger btn-add-art-prop" data-prop-group="majorDetrimental" data-select-id="select-art-major-det" title="Añadir seleccionado">+</button>
                   <button type="button" class="btn btn-outline-secondary btn-rand-art-prop" data-prop-group="majorDetrimental" title="Añadir Perjuicio Mayor al azar">🎲</button>
@@ -1989,13 +2043,13 @@ export class CharacterSheetModule {
             <label class="form-label small text-secondary">Plantilla de Bendición Predefinida:</label>
             <select id="select-preset-trait" class="form-select form-select-sm bg-dark text-light border-secondary">
               <option value="">-- Personalizado / Escribir manualmente --</option>
+              <option value="blessing_strength">Bendición de Fuerza Titánica (Kord) - [Fuerza 21 Mínima]</option>
+              <option value="blessing_cosmic">Bendición de la Mente Cósmica (Mystra) - [+2 INT Permanente]</option>
+              <option value="blessing_quickness">Bendición de la Rapidez de los Vientos (Akadi) - [+2 DES Permanente]</option>
+              <option value="blessing_understanding">Bendición de la Sabiduría Trascendental (Oghma) - [+2 SAB Permanente]</option>
               <option value="blessing_health_con">Bendición de la Salud (Ilmáter) - [+2 CON Permanente]</option>
               <option value="blessing_health_hp">Bendición de la Salud (Vitalidad) - [+10 PG Máximos]</option>
               <option value="blessing_protection">Bendición de Protección (Helm) - [+1 CA, +1 Salvaciones]</option>
-              <option value="blessing_strength">Bendición de Fuerza Titánica (Kord) - [Fuerza 21 Mínima]</option>
-              <option value="blessing_understanding">Bendición de la Sabiduría Trascendental (Oghma) - [+2 SAB Permanente]</option>
-              <option value="blessing_quickness">Bendición de la Rapidez de los Vientos (Akadi) - [+2 DES Permanente]</option>
-              <option value="blessing_cosmic">Bendición de la Mente Cósmica (Mystra) - [+2 INT Permanente]</option>
             </select>
           </div>
 
@@ -2110,7 +2164,7 @@ export class CharacterSheetModule {
             <label class="form-label small text-secondary">Elegir de la lista estándar de D&amp;D 5.5</label>
             <select id="select-standard-language" class="form-select form-select-sm bg-secondary text-light border-dark mb-2">
               <option value="">-- Seleccionar idioma estándar --</option>
-              ${DND55_STANDARD_LANGUAGES.map(l => `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`).join('')}
+              ${sortEsBy(DND55_STANDARD_LANGUAGES).map(l => `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`).join('')}
             </select>
           </div>
           <div class="mb-3">
@@ -2137,7 +2191,7 @@ export class CharacterSheetModule {
             <label class="form-label small text-secondary">Elegir herramienta estándar</label>
             <select id="select-standard-tool" class="form-select form-select-sm bg-secondary text-light border-dark mb-2">
               <option value="">-- Seleccionar herramienta estándar --</option>
-              ${DND55_TOOL_PROFICIENCIES.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('')}
+              ${sortEsBy(DND55_TOOL_PROFICIENCIES).map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('')}
             </select>
           </div>
           <div class="mb-3">
@@ -2220,11 +2274,11 @@ export class CharacterSheetModule {
             <div class="col-md-6">
               <label class="form-label small text-secondary">Escuela de Magia</label>
               <select id="input-spell-school" class="form-select form-select-sm bg-dark text-light border-secondary">
-                <option value="Evocación">Evocación</option>
                 <option value="Abjuración">Abjuración</option>
-                <option value="Conjuración">Conjuración</option>
                 <option value="Adivinación">Adivinación</option>
+                <option value="Conjuración">Conjuración</option>
                 <option value="Encantamiento">Encantamiento</option>
+                <option value="Evocación">Evocación</option>
                 <option value="Ilusión">Ilusión</option>
                 <option value="Nigromancia">Nigromancia</option>
                 <option value="Transmutación">Transmutación</option>
@@ -2543,7 +2597,7 @@ export class CharacterSheetModule {
             <div class="col-md-4">
               <label class="form-label small text-secondary mb-1">Especie</label>
               <select id="select-edit-species" class="form-select form-select-sm bg-dark text-light border-secondary">
-                ${DND55_SPECIES.map(sp => `
+                ${sortEsBy(DND55_SPECIES, sp => sp.name).map(sp => `
                   <option value="${sp.id}" ${char.speciesId === sp.id ? 'selected' : ''}>${sp.name} (${sp.size})</option>
                 `).join('')}
               </select>
@@ -2570,7 +2624,7 @@ export class CharacterSheetModule {
             <label class="form-label small text-secondary mb-1">Trasfondo (D&amp;D 5.5)</label>
             <select id="select-edit-background" class="form-select form-select-sm bg-dark text-light border-secondary">
               <optgroup label="Trasfondos Oficiales (PHB 2024 / Faerûn)">
-                ${DND55_BACKGROUNDS.map(bg => `
+                ${sortEsBy(DND55_BACKGROUNDS, bg => bg.name).map(bg => `
                   <option value="${bg.id}" ${char.backgroundId === bg.id ? 'selected' : ''}>${bg.name} (Dote: ${bg.originFeat})</option>
                 `).join('')}
               </optgroup>
@@ -2682,6 +2736,29 @@ export class CharacterSheetModule {
           <div class="d-flex justify-content-end gap-2 border-top border-secondary pt-3">
             <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-cancel-feat-choice-modal">Cancelar</button>
             <button type="submit" class="btn btn-sm btn-warning text-dark fw-bold" id="btn-save-feat-choice">Guardar Elecciones</button>
+          </div>
+        </form>
+      </dialog>
+
+      <!-- Modal Editar Invocaciones Sobrenaturales de Brujo (D&D 5.5) -->
+      <dialog id="modal-sheet-edit-invocations" class="rpg-dialog p-3" style="max-width: 650px; width: 95%; max-height: 90vh; overflow-y: auto;">
+        <div class="d-flex justify-content-between align-items-center border-bottom border-warning pb-2 mb-3">
+          <h5 class="m-0 text-warning d-flex align-items-center gap-2">
+            🔮 Invocaciones Sobrenaturales de Brujo (D&amp;D 5.5)
+          </h5>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-close-invocations-modal">&times;</button>
+        </div>
+        <form id="form-sheet-edit-invocations">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2 p-2 rounded bg-dark border border-secondary">
+            <div class="small text-secondary">
+              En D&amp;D 2024 (PHB 2024), los Pactos (<em>Hoja</em>, <em>Cadena</em> y <em>Tomo</em>) son Invocaciones de Nivel 1+.
+            </div>
+            <span id="badge-invocations-count" class="badge bg-warning text-dark">0 / 0</span>
+          </div>
+          <div id="container-invocations-list" class="d-flex flex-column gap-1 mb-3 pe-1" style="max-height: 55vh; overflow-y: auto;"></div>
+          <div class="d-flex justify-content-end gap-2 border-top border-secondary pt-3">
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-cancel-invocations-modal">Cancelar</button>
+            <button type="submit" class="btn btn-sm btn-warning text-dark fw-bold">Guardar Invocaciones</button>
           </div>
         </form>
       </dialog>
@@ -2857,9 +2934,10 @@ export class CharacterSheetModule {
       abilityMod = Math.max(strMod, dexMod);
     }
 
-    // Brujo - Filo Maldito / Pacto del Filo permite usar Carisma
+    // Brujo - Filo Maldito / Pacto de la Hoja permite usar Carisma (cuerpo a cuerpo con Pacto de la Hoja en PHB 2024)
     const warlockLvl = getClassLevel(char, 'brujo');
-    if (warlockLvl >= 1 && (char.subclassId === 'hoja_maldita' || char.subclassId === 'filo_maldito') && chaMod > abilityMod) {
+    const hasPactOfBlade = getCharacterWarlockInvocations(char).includes('pacto_hoja');
+    if (warlockLvl >= 1 && (char.subclassId === 'hoja_maldita' || char.subclassId === 'filo_maldito' || (hasPactOfBlade && rangeType === 'melee')) && chaMod > abilityMod) {
       abilityKey = 'cha';
       abilityMod = chaMod;
     }
@@ -3131,7 +3209,7 @@ export class CharacterSheetModule {
     const fullSpecies = sublineageName ? `${speciesName} (${sublineageName})` : speciesName;
     const backgroundName = getBackgroundName(char);
     const className = getClassName(char.classId);
-    const subclassName = getSubclassName(char.subclassId);
+    const subclassName = getSubclassName(getCharacterClasses(char)[0]?.subclassId);
     const fullClass = getCharacterFullClassTitle(char);
     const charClasses = getCharacterClasses(char);
     const isMulticlass = charClasses && charClasses.length > 1;
@@ -3309,6 +3387,14 @@ export class CharacterSheetModule {
                     • <strong style="color: #8b0000 !important;">${escapeHtml(c.featureName)}:</strong>
                     <span class="badge border border-dark ms-1" style="background-color: #e9ecef !important; color: #000000 !important;">Elección: ${escapeHtml(c.choiceName)}</span>
                     <div class="ps-3" style="font-size: 8pt; color: #212529 !important; line-height: 1.35;">${escapeHtml(c.description)}</div>
+                  </div>
+                `).join('')}
+              ` : ''}
+              ${(resolvedFeatures.warlockInvocations && resolvedFeatures.warlockInvocations.length > 0) ? `
+                <div class="mt-1 mb-1 fw-bold" style="font-size: 8.5pt; color: #000000 !important;">Invocaciones Sobrenaturales de Brujo:</div>
+                ${resolvedFeatures.warlockInvocations.map(inv => `
+                  <div class="ps-2 py-0.5" style="font-size: 8pt; color: #212529 !important;">
+                    • <strong style="color: #8b0000 !important;">${escapeHtml(inv.name)}${inv.isPact ? ' (Pacto)' : ''}:</strong> ${escapeHtml(inv.description)}
                   </div>
                 `).join('')}
               ` : ''}
@@ -5007,6 +5093,102 @@ export class CharacterSheetModule {
     });
     this.container.querySelector('#btn-close-feat-choice-modal')?.addEventListener('click', () => featChoiceDialog?.close());
     this.container.querySelector('#btn-cancel-feat-choice-modal')?.addEventListener('click', () => featChoiceDialog?.close());
+
+    // Modal Editar Invocaciones Sobrenaturales de Brujo
+    const invDialog = this.container.querySelector('#modal-sheet-edit-invocations');
+    this.container.querySelector('#btn-sheet-edit-invocations')?.addEventListener('click', () => {
+      const activeChar = store.getSelectedCharacter() || char;
+      if (!activeChar) return;
+      this.openEditInvocationsModal(activeChar, invDialog);
+    });
+    this.container.querySelector('#btn-close-invocations-modal')?.addEventListener('click', () => invDialog?.close());
+    this.container.querySelector('#btn-cancel-invocations-modal')?.addEventListener('click', () => invDialog?.close());
+  }
+
+  openEditInvocationsModal(activeChar, invDialog) {
+    if (!invDialog || !activeChar) return;
+    const warlockLvl = getClassLevel(activeChar, 'brujo');
+    const maxInv = getWarlockMaxInvocations(warlockLvl);
+    const listEl = invDialog.querySelector('#container-invocations-list');
+    const badgeEl = invDialog.querySelector('#badge-invocations-count');
+    const form = invDialog.querySelector('#form-sheet-edit-invocations');
+    if (!listEl || !form) return;
+
+    let selectedIds = [...getCharacterWarlockInvocations(activeChar)];
+    const sortedInvs = sortEsBy(DND55_WARLOCK_INVOCATIONS, inv => inv.name);
+    const invById = new Map(DND55_WARLOCK_INVOCATIONS.map(i => [i.id, i]));
+
+    const pruneInvalid = (ids) => {
+      let cur = Array.from(new Set(ids));
+      let changed = true;
+      while (changed) {
+        changed = false;
+        const next = cur.filter(id => warlockInvocationPrereqMet(invById.get(id), warlockLvl, cur));
+        if (next.length !== cur.length) {
+          cur = next;
+          changed = true;
+        }
+      }
+      return cur.slice(0, maxInv);
+    };
+
+    const renderList = () => {
+      if (badgeEl) {
+        badgeEl.textContent = `${selectedIds.length} / ${maxInv}`;
+        badgeEl.className = `badge ${selectedIds.length === maxInv ? 'bg-success' : 'bg-warning text-dark'}`;
+      }
+      listEl.innerHTML = sortedInvs.map(inv => {
+        const isSelected = selectedIds.includes(inv.id);
+        const prereqMet = warlockInvocationPrereqMet(inv, warlockLvl, selectedIds);
+        const isDisabled = !prereqMet || (!isSelected && selectedIds.length >= maxInv);
+        return `
+          <label class="d-flex align-items-start gap-2 p-2 rounded border ${isSelected ? 'border-warning bg-warning bg-opacity-10' : 'border-secondary bg-black bg-opacity-40'} ${isDisabled && !isSelected ? 'opacity-50' : ''}" style="cursor: ${isDisabled ? 'not-allowed' : 'pointer'};">
+            <input type="checkbox" class="form-check-input mt-1 modal-check-invocation flex-shrink-0" value="${escapeHtml(inv.id)}" ${isSelected ? 'checked' : ''} ${isDisabled ? 'disabled' : ''}>
+            <div class="flex-grow-1" style="min-width: 0;">
+              <div class="d-flex flex-wrap align-items-center gap-1">
+                <span class="small fw-bold ${isSelected ? 'text-warning' : 'text-light'}">${escapeHtml(inv.name)}</span>
+                ${inv.isPact ? '<span class="badge bg-info text-dark" style="font-size: 0.62rem;">Pacto</span>' : ''}
+                <span class="badge bg-secondary" style="font-size: 0.62rem;">Nv ${inv.minLevel}+</span>
+                ${inv.prerequisiteInvocation ? `<span class="badge ${prereqMet ? 'bg-success' : 'bg-danger'}" style="font-size: 0.62rem;">Req: ${escapeHtml(inv.prerequisiteText || inv.prerequisiteInvocation)}</span>` : ''}
+              </div>
+              <div class="text-secondary" style="font-size: 0.72rem; line-height: 1.25;">${escapeHtml(inv.description)}</div>
+            </div>
+          </label>
+        `;
+      }).join('');
+
+      listEl.querySelectorAll('.modal-check-invocation').forEach(chk => {
+        chk.addEventListener('change', () => {
+          const id = chk.value;
+          if (chk.checked) {
+            if (!selectedIds.includes(id) && selectedIds.length < maxInv) {
+              selectedIds.push(id);
+            }
+          } else {
+            selectedIds = selectedIds.filter(x => x !== id);
+          }
+          selectedIds = pruneInvalid(selectedIds);
+          renderList();
+        });
+      });
+    };
+
+    renderList();
+
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      activeChar.warlockInvocations = pruneInvalid(selectedIds);
+      if (activeChar.classFeatureChoices?.pacto_brujo) {
+        delete activeChar.classFeatureChoices.pacto_brujo;
+      }
+      syncCharacterWarlockInvocationSpells(activeChar);
+      invDialog.close();
+      store.saveCharacter(activeChar);
+      showToast.success('¡Invocaciones Sobrenaturales de Brujo actualizadas!');
+    };
+
+    invDialog.showModal();
+    if (window.lucide) window.lucide.createIcons();
   }
 
   openAbilitiesModal(activeChar, abDialog) {
@@ -5296,7 +5478,7 @@ export class CharacterSheetModule {
                 ● Competencia en Habilidad Otorgada:
               </label>
               <select id="feat-choice-skill-prof" class="form-select form-select-sm bg-dark text-light border-secondary">
-                ${DND55_SKILLS.map(sk => `<option value="${escapeHtml(sk.name)}" ${curProf === sk.name ? 'selected' : ''}>${escapeHtml(sk.name)} (${getAbilityShortName(sk.ability)})</option>`).join('')}
+                ${sortEsBy(DND55_SKILLS, sk => sk.name).map(sk => `<option value="${escapeHtml(sk.name)}" ${curProf === sk.name ? 'selected' : ''}>${escapeHtml(sk.name)} (${getAbilityShortName(sk.ability)})</option>`).join('')}
               </select>
             </div>
             <div>
@@ -5304,7 +5486,7 @@ export class CharacterSheetModule {
                 ★ Pericia Elegida (duplica bonificador de competencia):
               </label>
               <select id="feat-choice-skill-exp" class="form-select form-select-sm bg-dark text-light border-secondary">
-                ${DND55_SKILLS.map(sk => `<option value="${escapeHtml(sk.name)}" ${curExp === sk.name ? 'selected' : ''}>${escapeHtml(sk.name)} (${getAbilityShortName(sk.ability)})</option>`).join('')}
+                ${sortEsBy(DND55_SKILLS, sk => sk.name).map(sk => `<option value="${escapeHtml(sk.name)}" ${curExp === sk.name ? 'selected' : ''}>${escapeHtml(sk.name)} (${getAbilityShortName(sk.ability)})</option>`).join('')}
               </select>
             </div>
           </div>
@@ -5314,14 +5496,23 @@ export class CharacterSheetModule {
       // 3. Artesano (Herramientas de artesano)
       if (feat.id === 'artesano') {
         const curTool = rawChoice.chosenTool || activeChar.artisanToolsChoice || '';
-        const artisanTools = DND55_TOOL_PROFICIENCIES.filter(t => t.category === 'artesano');
+        const artisanTools = sortEsBy(
+          DND55_TOOL_PROFICIENCIES.filter(t => {
+            if (typeof t === 'string') return t.startsWith('Herramientas de') || t.startsWith('Suministros de') || t.startsWith('Útiles de');
+            return t?.category === 'artesano';
+          }),
+          t => (typeof t === 'string' ? t : t.name)
+        );
         fieldsHtml += `
           <div class="p-2 rounded bg-black bg-opacity-40 border border-secondary">
             <label class="form-label small text-warning fw-bold mb-1">
               Herramienta de Artesano Elegida:
             </label>
             <select id="feat-choice-tool" class="form-select form-select-sm bg-dark text-light border-secondary">
-              ${artisanTools.map(t => `<option value="${escapeHtml(t.name)}" ${curTool === t.name ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('')}
+              ${artisanTools.map(t => {
+                const label = typeof t === 'string' ? t : t.name;
+                return `<option value="${escapeHtml(label)}" ${curTool === label ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+              }).join('')}
             </select>
           </div>
         `;
@@ -5330,7 +5521,7 @@ export class CharacterSheetModule {
       // 4. Elemento (Adepto Elemental)
       if (feat.id === 'elemental_adept') {
         const curElement = rawChoice.chosenElement || 'Fuego';
-        const elements = ['Ácido', 'Frío', 'Fuego', 'Electricidad', 'Trueno'];
+        const elements = sortEsBy(['Ácido', 'Electricidad', 'Frío', 'Fuego', 'Trueno']);
         fieldsHtml += `
           <div class="p-2 rounded bg-black bg-opacity-40 border border-secondary">
             <label class="form-label small text-warning fw-bold mb-1">

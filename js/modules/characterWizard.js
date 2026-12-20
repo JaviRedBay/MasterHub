@@ -41,6 +41,12 @@ import {
   getSubclassName,
   calculateSkills,
   getClassFeatureChoices,
+  DND55_WARLOCK_INVOCATIONS,
+  getWarlockMaxInvocations,
+  warlockInvocationPrereqMet,
+  getCharacterWarlockInvocations,
+  getResolvedWarlockInvocations,
+  syncCharacterWarlockInvocationSpells,
   getMaxAllowedExpertiseCount,
   characterQualifiesForFightingStyle,
   getMagicInitiateClassFromFeat,
@@ -61,6 +67,8 @@ import { roll4d6DropLowest } from '../utils/dice.js';
 import { showToast, showConfirmModal } from '../utils/uiFeedback.js';
 import { generateMasterPanelAvatarFromUrl, isSafeAvatarDataUrl, isSafeExternalImageUrl } from '../utils/imageValidator.js';
 
+const sortEsBy = (arr, fn = (x) => x) => (arr || []).slice().sort((a, b) => String(fn(a) || '').localeCompare(String(fn(b) || ''), 'es'));
+
 export class CharacterWizardModule {
   constructor(containerId = 'wizard-container') {
     this.container = document.getElementById(containerId);
@@ -69,6 +77,7 @@ export class CharacterWizardModule {
 
     this.isEditing = false;
     this.editingCharacterId = null;
+    this._pendingTabNav = null;
 
     // Estado borrador del personaje en creación
     this.wizardState = this.getDefaultWizardState();
@@ -111,6 +120,15 @@ export class CharacterWizardModule {
         { classId: this.wizardState.classId || 'guerrero', level: this.wizardState.level || 1, subclassId: this.wizardState.subclassId || '' }
       ];
     }
+    this.wizardState.classes.forEach(c => {
+      const cDef = DND55_CLASSES.find(cd => cd.id === c.classId);
+      const minSubLvl = cDef?.subclassAvailableAtLevel || 3;
+      const cLvl = Math.max(1, Number(c.level) || 1);
+      c.level = cLvl;
+      if (cLvl < minSubLvl) {
+        c.subclassId = '';
+      }
+    });
     this.wizardState.classId = this.wizardState.classes[0].classId;
     this.wizardState.subclassId = this.wizardState.classes[0].subclassId || '';
     this.wizardState.level = this.wizardState.classes.reduce((sum, c) => sum + (Number(c.level) || 0), 0) || 1;
@@ -204,7 +222,7 @@ export class CharacterWizardModule {
       this.wizardState.startingEquipmentMode = 'package';
     }
 
-    this.render();
+    this.render({ autoFocusFirst: true });
   }
 
   resetToNewCharacter(campaignId = null) {
@@ -216,7 +234,7 @@ export class CharacterWizardModule {
     }
     this.currentStep = 1;
     this.statGenMethod = 'standard';
-    this.render();
+    this.render({ autoFocusFirst: true });
   }
 
   getDefaultWizardState() {
@@ -276,8 +294,97 @@ export class CharacterWizardModule {
     };
   }
 
-  render() {
+  captureFocusDescriptor(el) {
+    if (!el || !this.container) return null;
+    const stepContent = this.container.querySelector('#wizard-step-content');
+    if (!stepContent || !stepContent.contains(el)) return null;
+    const focusables = this.getStepFocusableElements();
+    const fallbackIndex = focusables.indexOf(el);
+    const escAttr = (v) => String(v ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    let selector = null;
+
+    if (el.id) {
+      selector = `#${el.id}`;
+    } else if (el.classList.contains('input-base-stat') && el.dataset.ability) {
+      selector = `.input-base-stat[data-ability="${escAttr(el.dataset.ability)}"]`;
+    } else if (el.classList.contains('w-multiclass-select') && el.dataset.index) {
+      selector = `.w-multiclass-select[data-index="${escAttr(el.dataset.index)}"]`;
+    } else if (el.classList.contains('w-multiclass-level') && el.dataset.index) {
+      selector = `.w-multiclass-level[data-index="${escAttr(el.dataset.index)}"]`;
+    } else if (el.classList.contains('w-fighting-style-select') && el.dataset.slotKey) {
+      selector = `.w-fighting-style-select[data-slot-key="${escAttr(el.dataset.slotKey)}"]`;
+    } else if (el.classList.contains('w-class-feature-choice') && el.dataset.featureKey) {
+      selector = `.w-class-feature-choice[data-feature-key="${escAttr(el.dataset.featureKey)}"]`;
+    } else if (el.classList.contains('w-class-tool-select') && el.dataset.toolIndex) {
+      selector = `.w-class-tool-select[data-tool-index="${escAttr(el.dataset.toolIndex)}"]`;
+    } else if (el.classList.contains('w-class-subclass-select') && el.dataset.classId) {
+      selector = `.w-class-subclass-select[data-class-id="${escAttr(el.dataset.classId)}"]`;
+    } else if (el.dataset.classId && el.dataset.choiceKey) {
+      const cls = ['feat-level-select', 'asi-mode-select', 'asi-plus2-select', 'asi-plus1a-select', 'asi-plus1b-select', 'feat-ability-select'].find(c => el.classList.contains(c));
+      if (cls) {
+        selector = `.${cls}[data-class-id="${escAttr(el.dataset.classId)}"][data-choice-key="${escAttr(el.dataset.choiceKey)}"]`;
+      }
+    } else if (el.closest('.w-mi-picker-box')) {
+      const box = el.closest('.w-mi-picker-box');
+      const scope = box.dataset.miScope || '';
+      const cls = ['w-mi-ability', 'w-mi-cantrip-1', 'w-mi-cantrip-2', 'w-mi-level1'].find(c => el.classList.contains(c));
+      if (cls) {
+        const extra = (box.dataset.classId && box.dataset.choiceKey)
+          ? `[data-class-id="${escAttr(box.dataset.classId)}"][data-choice-key="${escAttr(box.dataset.choiceKey)}"]`
+          : '';
+        selector = `.w-mi-picker-box[data-mi-scope="${escAttr(scope)}"]${extra} .${cls}`;
+      }
+    } else if (el.classList.contains('check-class-skill')) {
+      selector = `.check-class-skill[value="${escAttr(el.value)}"]`;
+    } else if (el.classList.contains('check-wizard-expertise')) {
+      selector = `.check-wizard-expertise[value="${escAttr(el.value)}"]`;
+    } else if (el.classList.contains('check-warlock-invocation')) {
+      selector = `.check-warlock-invocation[value="${escAttr(el.value)}"]`;
+    } else if (el.name === 'w-starting-equipment-mode') {
+      selector = `input[name="w-starting-equipment-mode"][value="${escAttr(el.value)}"]`;
+    }
+
+    return { id: el.id || null, selector, fallbackIndex };
+  }
+
+  resolveFocusDescriptor(desc) {
+    if (!desc || !this.container) return null;
+    if (desc.selector) {
+      try {
+        const el = this.container.querySelector(desc.selector);
+        if (el) return el;
+      } catch (_) {}
+    }
+    if (desc.id) {
+      const byId = this.container.querySelector(`#${desc.id}`);
+      if (byId) return byId;
+    }
+    return null;
+  }
+
+  updateStep4StatDisplays() {
     if (!this.container) return;
+    const finalScores = calculateFinalAbilityScores(this.wizardState);
+    ['str', 'dex', 'con', 'int', 'wis', 'cha'].forEach(ab => {
+      const finalVal = finalScores[ab] || 10;
+      const mod = getAbilityModifier(finalVal);
+      const finalEl = this.container.querySelector(`[data-ability-final="${ab}"]`);
+      const modEl = this.container.querySelector(`[data-ability-mod="${ab}"]`);
+      if (finalEl) finalEl.textContent = String(finalVal);
+      if (modEl) modEl.textContent = formatModifier(mod);
+    });
+  }
+
+  render(options = {}) {
+    if (!this.container) return;
+    const { autoFocusFirst = false } = options;
+    const pendingTab = (!autoFocusFirst && this._pendingTabNav && (Date.now() - this._pendingTabNav.ts) < 250)
+      ? this._pendingTabNav
+      : null;
+    const focusDesc = !autoFocusFirst
+      ? this.captureFocusDescriptor(pendingTab?.fromEl || (this.container.contains(document.activeElement) ? document.activeElement : null))
+      : null;
+    this._pendingTabNav = null;
 
     this.container.innerHTML = `
       <div class="rpg-card p-3 p-md-4 mb-4">
@@ -367,17 +474,43 @@ export class CharacterWizardModule {
     this.attachEventListeners();
     if (window.lucide) window.lucide.createIcons();
 
-    // Auto-foco accesible al primer control interactivo del paso para permitir navegación inmediata por teclado
-    setTimeout(() => {
-      if (!this.container) return;
-      const isVisible = !!(this.container.offsetWidth || this.container.offsetHeight || this.container.getClientRects().length);
-      if (!isVisible) return;
+    if (autoFocusFirst) {
+      // Auto-foco accesible al cambiar de paso para permitir navegación inmediata por teclado
+      setTimeout(() => {
+        if (!this.container) return;
+        const isVisible = !!(this.container.offsetWidth || this.container.offsetHeight || this.container.getClientRects().length);
+        if (!isVisible) return;
+        const focusables = this.getStepFocusableElements();
+        const firstInput = focusables.find(el => el.matches('input, select, textarea')) || focusables[0];
+        if (firstInput && typeof firstInput.focus === 'function' && document.activeElement !== firstInput) {
+          firstInput.focus();
+        }
+      }, 40);
+    } else if (focusDesc) {
       const focusables = this.getStepFocusableElements();
-      const firstInput = focusables.find(el => el.matches('input, select, textarea')) || focusables[0];
-      if (firstInput && typeof firstInput.focus === 'function' && document.activeElement !== firstInput) {
-        firstInput.focus();
+      const matched = this.resolveFocusDescriptor(focusDesc);
+      if (pendingTab) {
+        const idx = matched ? focusables.indexOf(matched) : focusDesc.fallbackIndex;
+        if (idx >= 0) {
+          const targetIdx = idx + (pendingTab.shift ? -1 : 1);
+          if (targetIdx >= focusables.length) {
+            const nextBtn = this.container.querySelector('#btn-wizard-next') || this.container.querySelector('#btn-wizard-finish');
+            nextBtn?.focus({ preventScroll: true });
+          } else if (targetIdx < 0) {
+            const prevBtn = this.container.querySelector('#btn-wizard-prev');
+            if (prevBtn && !prevBtn.classList.contains('invisible')) {
+              prevBtn.focus({ preventScroll: true });
+            } else {
+              focusables[0]?.focus({ preventScroll: true });
+            }
+          } else {
+            focusables[targetIdx]?.focus({ preventScroll: true });
+          }
+        }
+      } else if (matched && typeof matched.focus === 'function') {
+        matched.focus({ preventScroll: true });
       }
-    }, 40);
+    }
   }
 
   getStepTitle(step) {
@@ -460,7 +593,7 @@ export class CharacterWizardModule {
         <div class="col-md-6">
           <label class="form-label text-warning fw-bold">Campaña de Destino</label>
           <select id="w-campaign" class="form-select bg-dark border-secondary text-light">
-            ${campaigns.map(c => `
+            ${sortEsBy(campaigns, c => c.name).map(c => `
               <option value="${c.id}" ${this.wizardState.campaignId === c.id ? 'selected' : ''}>
                 ${escapeHtml(c.name)} (${escapeHtml(c.gameMaster || 'DM')})
               </option>
@@ -615,7 +748,7 @@ export class CharacterWizardModule {
         <div class="col-md-4">
           <label class="form-label text-warning fw-bold">Especie D&amp;D 5.5</label>
           <select id="w-species-select" class="form-select bg-dark border-secondary text-light">
-            ${species.map(s => `
+            ${sortEsBy(species, s => s.name).map(s => `
               <option value="${s.id}" ${this.wizardState.speciesId === s.id ? 'selected' : ''}>${s.name} (${s.speed} m)</option>
             `).join('')}
           </select>
@@ -626,7 +759,7 @@ export class CharacterWizardModule {
           <div class="col-md-4">
             <label class="form-label text-warning fw-bold">Linaje / Herencia</label>
             <select id="w-sublineage-select" class="form-select bg-dark border-secondary text-light">
-              ${currentSpecies.sublineages.map(sub => `
+              ${sortEsBy(currentSpecies.sublineages, sub => sub.name).map(sub => `
                 <option value="${sub.id}" ${this.wizardState.sublineageId === sub.id ? 'selected' : ''}>${sub.name}</option>
               `).join('')}
             </select>
@@ -638,7 +771,7 @@ export class CharacterWizardModule {
           <div class="col-md-4">
             <label class="form-label text-warning fw-bold">Alto Elfo: Truco de Mago</label>
             <select id="w-elf-cantrip" class="form-select bg-dark border-secondary text-light">
-              ${['Prestidigitación', 'Descarga de Fuego', 'Luz', 'Mano de Mago', 'Salpicadura Ácida', 'Ilusión Menor', 'Rayo de Escarcha', 'Agarre Electrizante', 'Mensaje'].map(c => `
+              ${sortEsBy(['Prestidigitación', 'Descarga de Fuego', 'Luz', 'Mano de Mago', 'Salpicadura Ácida', 'Ilusión Menor', 'Rayo de Escarcha', 'Agarre Electrizante', 'Mensaje']).map(c => `
                 <option value="${c}" ${(this.wizardState.speciesCantripChoice || 'Prestidigitación') === c ? 'selected' : ''}>${c}</option>
               `).join('')}
             </select>
@@ -650,7 +783,7 @@ export class CharacterWizardModule {
           <div class="col-md-4">
             <label class="form-label text-warning fw-bold">Humano: Habilidad Extra (Hábil)</label>
             <select id="w-human-skill" class="form-select bg-dark border-secondary text-light">
-              ${DND55_SKILLS.map(sk => `
+              ${sortEsBy(DND55_SKILLS, sk => sk.name).map(sk => `
                 <option value="${sk.name}" ${this.wizardState.speciesSkillChoice === sk.name ? 'selected' : ''}>${sk.name}</option>
               `).join('')}
             </select>
@@ -772,7 +905,7 @@ export class CharacterWizardModule {
           <select id="w-bg-select" class="form-select bg-dark border-secondary text-light">
             <option value="personalizado" ${isCustomBg ? 'selected' : ''}>✨ Trasfondo Personalizado (Crear a medida D&amp;D 5.5)</option>
             <optgroup label="Trasfondos Oficiales (PHB 2024 / Faerûn)">
-              ${backgrounds.map(b => `
+              ${sortEsBy(backgrounds, b => b.name).map(b => `
                 <option value="${b.id}" ${!isCustomBg && this.wizardState.backgroundId === b.id ? 'selected' : ''}>${b.name}</option>
               `).join('')}
             </optgroup>
@@ -814,7 +947,7 @@ export class CharacterWizardModule {
                 ? `<div class="small text-light">🔧 ${escapeHtml(g.options[0] || g.entry)} <span class="text-secondary">(fija)</span></div>`
                 : `<select class="form-select form-select-sm bg-dark border-secondary text-light mb-1 w-bg-tool-group" data-group="${gi}">
                     <option value="">— Ninguna —</option>
-                    ${g.options.map(o => `<option value="${escapeHtml(o)}" ${cur.includes(o) ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}
+                    ${sortEsBy(g.options).map(o => `<option value="${escapeHtml(o)}" ${cur.includes(o) ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}
                   </select>`).join('')}
             </div>`;
           })()}
@@ -858,7 +991,7 @@ export class CharacterWizardModule {
                       const val = currentBg.skills?.[idx] || ['Atletismo', 'Percepción'][idx];
                       return `
                         <select id="w-custom-bg-sk-${idx}" class="form-select form-select-sm bg-black border-secondary text-light w-custom-bg-sk">
-                          ${DND55_SKILLS.map(s => `
+                          ${sortEsBy(DND55_SKILLS, s => s.name).map(s => `
                             <option value="${s.name}" ${val === s.name ? 'selected' : ''}>${s.name}</option>
                           `).join('')}
                         </select>
@@ -869,7 +1002,7 @@ export class CharacterWizardModule {
                 <div class="col-md-4">
                   <label class="form-label small text-warning mb-1">Competencia en Herramienta</label>
                   <select id="w-custom-bg-tool" class="form-select form-select-sm bg-black border-secondary text-light">
-                    ${(DND55_TOOL_PROFICIENCIES || []).map(t => `
+                    ${sortEsBy(DND55_TOOL_PROFICIENCIES).map(t => `
                       <option value="${escapeHtml(t)}" ${(currentBg.toolProficiencies?.[0] || '') === t ? 'selected' : ''}>${escapeHtml(t)}</option>
                     `).join('')}
                   </select>
@@ -985,8 +1118,8 @@ export class CharacterWizardModule {
                   <div class="my-2">
                     <input type="number" class="form-control bg-dark border-secondary text-light text-center fw-bold fs-5 input-base-stat" data-ability="${ab}" value="${base}" min="3" max="20">
                   </div>
-                  <div class="small text-secondary">Final: <strong class="text-light">${finalVal}</strong></div>
-                  <div class="badge bg-primary fs-6 mt-1">${formatModifier(mod)}</div>
+                  <div class="small text-secondary">Final: <strong class="text-light" data-ability-final="${ab}">${finalVal}</strong></div>
+                  <div class="badge bg-primary fs-6 mt-1" data-ability-mod="${ab}">${formatModifier(mod)}</div>
                 </div>
               </div>
             `;
@@ -1198,7 +1331,7 @@ export class CharacterWizardModule {
             <div class="row g-2 align-items-center">
               <div class="col-8">
                 <select id="w-class-select" class="form-select bg-black border-secondary text-light">
-                  ${classes.map(c => `
+                  ${sortEsBy(classes, c => c.name).map(c => `
                     <option value="${c.id}" ${primaryEntry.classId === c.id ? 'selected' : ''}>${c.name} (d${c.hitDie})</option>
                   `).join('')}
                 </select>
@@ -1246,9 +1379,8 @@ export class CharacterWizardModule {
                     <div class="p-2 rounded bg-black bg-opacity-50 border border-secondary multiclass-row" data-index="${actualIdx}">
                       <div class="d-flex justify-content-between align-items-center gap-2 mb-1">
                         <select class="form-select form-select-sm bg-dark border-secondary text-light w-multiclass-select" data-index="${actualIdx}">
-                          <option value="${sc.classId}">${scDef.name} (d${scDef.hitDie})</option>
-                          ${availableSecondaryClasses.map(ac => `
-                            <option value="${ac.id}">${ac.name} (d${ac.hitDie})</option>
+                          ${sortEsBy([scDef, ...availableSecondaryClasses], c => c.name).map(ac => `
+                            <option value="${ac.id}" ${sc.classId === ac.id ? 'selected' : ''}>${ac.name} (d${ac.hitDie})</option>
                           `).join('')}
                         </select>
                         <div class="input-group input-group-sm" style="width: 100px;">
@@ -1294,7 +1426,7 @@ export class CharacterWizardModule {
                     <label class="form-label small text-info fw-bold mb-1">${escapeHtml(slot.title)}</label>
                     <div class="small text-muted mb-1">${escapeHtml(slot.description)}</div>
                     <select class="form-select bg-dark border-secondary text-light w-fighting-style-select" data-slot-key="${slot.slotKey}">
-                      ${DND55_FIGHTING_STYLES.map(fs => `
+                      ${sortEsBy(DND55_FIGHTING_STYLES, fs => fs.name).map(fs => `
                         <option value="${fs.id}" ${(curVal === fs.id || curVal === fs.legacyId) ? 'selected' : ''}>${fs.name} - ${fs.description}</option>
                       `).join('')}
                     </select>
@@ -1318,7 +1450,7 @@ export class CharacterWizardModule {
                       ${escapeHtml(ch.featureName)} (${escapeHtml(ch.className)}):
                     </label>
                     <select class="form-select form-select-sm bg-black border-secondary text-warning fw-bold w-class-feature-choice" data-feature-key="${escapeHtml(ch.featureKey)}">
-                      ${ch.options.map(opt => `
+                      ${sortEsBy(ch.options, o => o.name).map(opt => `
                         <option value="${opt.id}" ${curVal === opt.id ? 'selected' : ''}>
                           ${escapeHtml(opt.name)} - ${escapeHtml(opt.description)}
                         </option>
@@ -1329,6 +1461,51 @@ export class CharacterWizardModule {
               }).join('')}
             </div>
           ` : ''}
+
+          <!-- Invocaciones Sobrenaturales de Brujo (D&D 5.5 PHB 2024: Pactos integrados como invocaciones Nv 1+) -->
+          ${(() => {
+            const warlockLvl = getClassLevel(this.wizardState, 'brujo');
+            if (warlockLvl < 1) return '';
+            const maxWarlockInvs = getWarlockMaxInvocations(warlockLvl);
+            const selectedInvs = getCharacterWarlockInvocations(this.wizardState);
+            this.wizardState.warlockInvocations = selectedInvs;
+            const remainingInvs = Math.max(0, maxWarlockInvs - selectedInvs.length);
+            const sortedInvs = sortEsBy(DND55_WARLOCK_INVOCATIONS, inv => inv.name);
+            return `
+              <div class="p-3 rounded bg-dark border border-warning mb-3" id="w-warlock-invocations-box">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-1">
+                  <label class="form-label text-warning fw-bold m-0">🔮 Invocaciones Sobrenaturales de Brujo (D&amp;D 5.5)</label>
+                  <span class="badge ${remainingInvs === 0 ? 'bg-success' : 'bg-warning text-dark'}">
+                    Elegidas: ${selectedInvs.length} / ${maxWarlockInvs}
+                  </span>
+                </div>
+                <div class="small text-secondary mb-2" style="font-size: 0.72rem;">
+                  En D&amp;D 2024 (PHB 2024), <em>Pacto de la Hoja</em>, <em>Pacto de la Cadena</em> y <em>Pacto del Tomo</em> son Invocaciones de Nivel 1+.
+                </div>
+                <div class="d-flex flex-column gap-1 pe-1" style="max-height: 290px; overflow-y: auto;">
+                  ${sortedInvs.map(inv => {
+                    const isSelected = selectedInvs.includes(inv.id);
+                    const prereqMet = warlockInvocationPrereqMet(inv, warlockLvl, selectedInvs);
+                    const isDisabled = !prereqMet || (!isSelected && selectedInvs.length >= maxWarlockInvs);
+                    return `
+                      <label class="d-flex align-items-start gap-2 p-2 rounded border ${isSelected ? 'border-warning bg-warning bg-opacity-10' : 'border-secondary bg-black bg-opacity-40'} ${isDisabled && !isSelected ? 'opacity-50' : ''}" style="cursor: ${isDisabled ? 'not-allowed' : 'pointer'};">
+                        <input type="checkbox" class="form-check-input mt-1 check-warlock-invocation flex-shrink-0" value="${escapeHtml(inv.id)}" ${isSelected ? 'checked' : ''} ${isDisabled ? 'disabled' : ''}>
+                        <div class="flex-grow-1" style="min-width: 0;">
+                          <div class="d-flex flex-wrap align-items-center gap-1">
+                            <span class="small fw-bold ${isSelected ? 'text-warning' : 'text-light'}">${escapeHtml(inv.name)}</span>
+                            ${inv.isPact ? '<span class="badge bg-info text-dark" style="font-size: 0.6rem;">Pacto</span>' : ''}
+                            <span class="badge bg-secondary" style="font-size: 0.6rem;">Nv ${inv.minLevel}+</span>
+                            ${inv.prerequisiteInvocation ? `<span class="badge ${prereqMet ? 'bg-success' : 'bg-danger'}" style="font-size: 0.6rem;">Req: ${escapeHtml(inv.prerequisiteText || inv.prerequisiteInvocation)}</span>` : ''}
+                          </div>
+                          <div class="text-secondary" style="font-size: 0.72rem; line-height: 1.25;">${escapeHtml(inv.description)}</div>
+                        </div>
+                      </label>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            `;
+          })()}
 
           <!-- Herramientas de Clase (D&D 5.5) -->
           ${(currentClass.toolProficiencies?.length > 0 || (currentClass.toolChoicesCount || 0) > 0) ? `
@@ -1373,7 +1550,7 @@ export class CharacterWizardModule {
                           Herramienta / Instrumento ${tcIdx + 1}:
                         </label>
                         <select class="form-select form-select-sm bg-black border-secondary text-light w-class-tool-select" data-tool-index="${tcIdx}">
-                          ${pool.map(opt => `
+                          ${sortEsBy(pool).map(opt => `
                             <option value="${escapeHtml(opt)}" ${selectedVal === opt ? 'selected' : ''}>${escapeHtml(opt)}</option>
                           `).join('')}
                         </select>
@@ -1436,7 +1613,7 @@ export class CharacterWizardModule {
             <div class="mt-3 border-top border-secondary pt-2">
               <label class="form-label small text-info fw-bold mb-1">Armadura Equipada</label>
               <select id="w-armor-select" class="form-select form-select-sm bg-black border-secondary text-light">
-                ${DND55_ARMORS.filter(a => a.category !== 'shield').map(a => `
+                ${sortEsBy(DND55_ARMORS.filter(a => a.category !== 'shield'), a => a.name).map(a => `
                   <option value="${a.id}" ${this.wizardState.armorId === a.id ? 'selected' : ''}>${a.name} (CA ${a.baseAc})</option>
                 `).join('')}
               </select>
@@ -1450,7 +1627,7 @@ export class CharacterWizardModule {
             <div class="mt-2">
               <label class="form-label small text-info fw-bold mb-1">Arma Principal Equipada</label>
               <select id="w-weapon-select" class="form-select form-select-sm bg-black border-secondary text-light">
-                ${DND55_WEAPONS.map(w => `
+                ${sortEsBy(DND55_WEAPONS, w => w.name).map(w => `
                   <option value="${w.id}" ${(this.wizardState.equippedWeapons || [])[0] === w.id ? 'selected' : ''}>
                     ${w.name} (${w.damage} ${w.damageType} - Maestría: ${w.masteryProperty || 'Ninguna'})
                   </option>
@@ -1649,7 +1826,8 @@ export class CharacterWizardModule {
 
         ${charClasses.map((c, cIdx) => {
           const classDef = DND55_CLASSES.find(cls => cls.id === c.classId) || { id: c.classId, name: c.classId, hitDie: 8 };
-          const isLevel3Plus = (c.level || 1) >= 3;
+          const minSubLvl = classDef?.subclassAvailableAtLevel || 3;
+          const isLevel3Plus = (c.level || 1) >= minSubLvl;
           const subclasses = DND55_ALL_48_SUBCLASSES.filter(sc => sc.classId === c.classId);
           const currentSubclassId = c.subclassId || (cIdx === 0 ? this.wizardState.subclassId : '') || '';
           const allAsiLevels = getCharacterAsiLevels(c.classId);
@@ -1670,10 +1848,10 @@ export class CharacterWizardModule {
               <!-- Subclase de esta clase -->
               ${isLevel3Plus ? `
                 <div class="mb-3 p-3 rounded bg-black bg-opacity-40 border border-secondary">
-                  <label class="form-label text-warning fw-bold mb-1">Subclase de ${classDef.name} (Desbloqueada en Nivel 3)</label>
+                  <label class="form-label text-warning fw-bold mb-1">Subclase de ${classDef.name} (Desbloqueada en Nivel ${minSubLvl})</label>
                   <select class="form-select bg-dark border-secondary text-light w-class-subclass-select" data-class-id="${c.classId}">
                     <option value="">-- Elige una subclase de ${classDef.name} --</option>
-                    ${subclasses.map(sc => `
+                    ${sortEsBy(subclasses, sc => sc.name).map(sc => `
                       <option value="${sc.id}" ${currentSubclassId === sc.id ? 'selected' : ''}>${sc.name}</option>
                     `).join('')}
                   </select>
@@ -1685,7 +1863,7 @@ export class CharacterWizardModule {
                 </div>
               ` : `
                 <div class="alert alert-dark border-secondary text-secondary small mb-3">
-                  ℹ️ La subclase de <strong>${classDef.name}</strong> se desbloquea al alcanzar <strong>Nivel 3</strong> en esta clase (Nivel actual en ${classDef.name}: ${c.level || 1}).
+                  ℹ️ La subclase de <strong>${classDef.name}</strong> se desbloquea al alcanzar <strong>Nivel ${minSubLvl}</strong> en esta clase (Nivel actual en ${classDef.name}: ${c.level || 1}).
                 </div>
               `}
 
@@ -1873,6 +2051,11 @@ export class CharacterWizardModule {
                   return `<div class="col-12"><strong>Iniciado en Magia (${escapeHtml(inst.config.className)} - ${escapeHtml(getAbilityShortName(inst.normalized.spellcastingAbility))}):</strong> Trucos: <span class="text-info">${escapeHtml(cNames)}</span> &bull; Nv 1: <span class="text-warning">${escapeHtml(l1Name)}</span></div>`;
                 }).join('');
               })()}
+              ${(() => {
+                const warlockInvs = getResolvedWarlockInvocations(this.wizardState);
+                if (warlockInvs.length === 0) return '';
+                return `<div class="col-12"><strong>Invocaciones de Brujo (${warlockInvs.length}):</strong> <span class="text-warning">${warlockInvs.map(i => escapeHtml(i.name)).join(', ')}</span></div>`;
+              })()}
               <div class="col-sm-6"><strong>Bono Competencia (BC):</strong> +${pb}</div>
               <div class="col-sm-6"><strong>Armadura:</strong> ${escapeHtml(this.wizardState.armorId)} ${this.wizardState.hasShield ? '(con escudo)' : ''}</div>
               ${Array.isArray(this.wizardState.expertiseSkills) && this.wizardState.expertiseSkills.length > 0 ? `
@@ -1913,6 +2096,9 @@ export class CharacterWizardModule {
     const stepContent = this.container.querySelector('#wizard-step-content');
     if (stepContent) {
       stepContent.addEventListener('keydown', (e) => {
+        if (e.key === 'Tab') {
+          this._pendingTabNav = { shift: e.shiftKey, fromEl: e.target, ts: Date.now() };
+        }
         if (e.key === 'Tab' && !e.shiftKey) {
           const focusables = this.getStepFocusableElements();
           if (focusables.length > 0) {
@@ -1965,7 +2151,7 @@ export class CharacterWizardModule {
         if (!ok) return;
         this.saveStepInputs();
         this.currentStep = targetStep;
-        this.render();
+        this.render({ autoFocusFirst: true });
       });
     });
 
@@ -1978,7 +2164,7 @@ export class CharacterWizardModule {
       }
       this.saveStepInputs();
       this.currentStep = targetStep;
-      this.render();
+      this.render({ autoFocusFirst: true });
     });
 
     // Anterior / Siguiente
@@ -1988,7 +2174,7 @@ export class CharacterWizardModule {
       this.saveStepInputs();
       if (this.currentStep > 1) {
         this.currentStep--;
-        this.render();
+        this.render({ autoFocusFirst: true });
       }
     });
 
@@ -1998,7 +2184,7 @@ export class CharacterWizardModule {
       this.saveStepInputs();
       if (this.currentStep < this.totalSteps) {
         this.currentStep++;
-        this.render();
+        this.render({ autoFocusFirst: true });
       }
     });
 
@@ -2267,13 +2453,22 @@ export class CharacterWizardModule {
       this.render();
     });
 
-    // Inputs de estadísticas base
+    // Inputs de estadísticas base (actualización in-place sin re-render para no perder foco ni interrumpir Tab)
     this.container.querySelectorAll('.input-base-stat').forEach(input => {
+      input.addEventListener('input', (e) => {
+        const ab = e.currentTarget.dataset.ability;
+        const parsed = parseInt(e.currentTarget.value, 10);
+        if (!Number.isNaN(parsed)) {
+          this.wizardState.baseAbilityScores[ab] = Math.max(3, Math.min(20, parsed));
+          this.updateStep4StatDisplays();
+        }
+      });
       input.addEventListener('change', (e) => {
         const ab = e.currentTarget.dataset.ability;
-        const val = parseInt(e.currentTarget.value, 10) || 10;
+        const val = Math.max(3, Math.min(20, parseInt(e.currentTarget.value, 10) || 10));
         this.wizardState.baseAbilityScores[ab] = val;
-        this.render();
+        e.currentTarget.value = String(val);
+        this.updateStep4StatDisplays();
       });
     });
 
@@ -2336,7 +2531,7 @@ export class CharacterWizardModule {
     this.container.querySelector('#btn-add-multiclass')?.addEventListener('click', () => {
       this.saveStepInputs();
       const currentClasses = this.wizardState.classes || [];
-      const available = DND55_CLASSES.filter(c => !currentClasses.some(cc => cc.classId === c.id));
+      const available = sortEsBy(DND55_CLASSES.filter(c => !currentClasses.some(cc => cc.classId === c.id)), c => c.name);
       if (available.length > 0) {
         if (!Array.isArray(this.wizardState.classes)) {
           this.wizardState.classes = [{ classId: this.wizardState.classId || 'guerrero', level: this.wizardState.level || 1, subclassId: this.wizardState.subclassId || '' }];
@@ -2383,6 +2578,29 @@ export class CharacterWizardModule {
     this.container.querySelectorAll('.w-class-feature-choice').forEach(sel => {
       sel.addEventListener('change', () => {
         this.saveStepInputs();
+        this.render();
+      });
+    });
+
+    this.container.querySelectorAll('.check-warlock-invocation').forEach(chk => {
+      chk.addEventListener('change', () => {
+        const warlockLvl = getClassLevel(this.wizardState, 'brujo');
+        const maxInvs = getWarlockMaxInvocations(warlockLvl);
+        let checked = Array.from(this.container.querySelectorAll('.check-warlock-invocation:checked')).map(el => el.value);
+        const invById = new Map(DND55_WARLOCK_INVOCATIONS.map(i => [i.id, i]));
+        let changed = true;
+        while (changed) {
+          changed = false;
+          const next = checked.filter(id => warlockInvocationPrereqMet(invById.get(id), warlockLvl, checked));
+          if (next.length !== checked.length) {
+            checked = next;
+            changed = true;
+          }
+        }
+        this.wizardState.warlockInvocations = checked.slice(0, maxInvs);
+        if (this.wizardState.classFeatureChoices?.pacto_brujo) {
+          delete this.wizardState.classFeatureChoices.pacto_brujo;
+        }
         this.render();
       });
     });
@@ -2621,6 +2839,23 @@ export class CharacterWizardModule {
           this.wizardState.classFeatureChoices[key] = sel.value;
         }
       });
+    }
+
+    if (this.container.querySelectorAll('.check-warlock-invocation').length > 0) {
+      const warlockLvl = getClassLevel(this.wizardState, 'brujo');
+      const maxInvs = getWarlockMaxInvocations(warlockLvl);
+      let checked = Array.from(this.container.querySelectorAll('.check-warlock-invocation:checked')).map(el => el.value);
+      const invById = new Map(DND55_WARLOCK_INVOCATIONS.map(i => [i.id, i]));
+      let changed = true;
+      while (changed) {
+        changed = false;
+        const next = checked.filter(id => warlockInvocationPrereqMet(invById.get(id), warlockLvl, checked));
+        if (next.length !== checked.length) {
+          checked = next;
+          changed = true;
+        }
+      }
+      this.wizardState.warlockInvocations = checked.slice(0, maxInvs);
     }
 
     if (this.container.querySelectorAll('.check-wizard-expertise').length > 0) {
@@ -2937,9 +3172,10 @@ export class CharacterWizardModule {
     }
     this.wizardState.tools = Array.from(combinedTools);
 
-    // Auto-poblar conjuros innatos (especie y trasfondo) si no están en la lista
+    // Auto-poblar conjuros innatos (especie, trasfondo e invocaciones de brujo) si no están en la lista
     if (!Array.isArray(this.wizardState.spells)) this.wizardState.spells = [];
     syncCharacterMagicInitiateSpells(this.wizardState);
+    syncCharacterWarlockInvocationSpells(this.wizardState);
     const innateSpells = getInnateSpellsForCharacter(this.wizardState);
     innateSpells.forEach(innate => {
       const alreadyHas = this.wizardState.spells.some(sp => {

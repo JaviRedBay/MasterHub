@@ -24,6 +24,7 @@ import {
   getClassName,
   getSubclassName,
   getCharacterFullClassTitle,
+  getCharacterClasses,
   getCharacterHitDicePool,
   getClassLevel,
   formatModifier,
@@ -229,7 +230,7 @@ export class MasterPanelModule {
     const sublineageName = getSublineageName(char.speciesId, char.sublineageId);
     const fullSpecies = sublineageName ? `${speciesName} (${sublineageName})` : speciesName;
     const className = getClassName(char.classId);
-    const subclassName = getSubclassName(char.subclassId);
+    const subclassName = getSubclassName(getCharacterClasses(char)[0]?.subclassId);
     const fullClass = getCharacterFullClassTitle(char);
 
     const acInfo = calculateArmorClass(char);

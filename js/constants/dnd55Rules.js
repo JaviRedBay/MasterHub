@@ -1035,7 +1035,7 @@ const DND55_CLASSES = [
     weaponProficiencies: ["Armas simples (Armas marciales con Pacto de la Espada)"],
     featuresByLevel: [
       { level: 1, name: "Magia del Pacto", description: "Espacios de conjuro de nivel m\xE1ximo de pacto que se restauran completamente tras un descanso corto o largo." },
-      { level: 1, name: "Invocaciones Sobrenaturales", description: "Obtienes 1 Invocaci\xF3n Secreta a nivel 1 (Pacto de la Espada, Pacto del Tomo, Pacto de la Cadena o Visi\xF3n Diab\xF3lica)." },
+      { level: 1, name: "Invocaciones Sobrenaturales", description: "Obtienes Invocaciones Sobrenaturales seg\xFAn tu nivel de brujo (1 a Nv 1, 3 a Nv 2, 5 a Nv 5, 6 a Nv 7, 7 a Nv 9, 8 a Nv 12, 9 a Nv 15, 10 a Nv 18). En D&D 2024, los Pactos (Hoja, Cadena y Tomo) son invocaciones de nivel 1+." },
       { level: 2, name: "Astucia M\xE1gica", description: "Una vez por descanso largo, puedes pasar 1 minuto en comuni\xF3n para recuperar la mitad de tus espacios de magia del pacto gastados." },
       { level: 3, name: "Subclase de Brujo", description: "Formalizas tu pacto con un patr\xF3n (Archihada, Infernal, Primigenio o Celestial)." },
       { level: 4, name: "Mejora de Caracter\xEDstica o Dote", description: "Aumento de puntuaci\xF3n (+2 / +1+1) o una dote general de nivel 4+." },
@@ -1320,28 +1320,39 @@ const DND55_MULTICLASS_RULES = {
 
 function getCharacterClasses(char) {
   if (!char) return [{ classId: 'guerrero', level: 1, subclassId: '' }];
+  const resolveValidSubclassId = (classId, lvl, rawSub) => {
+    if (!rawSub) return '';
+    const cDef = DND55_CLASSES.find(cd => cd.id === classId);
+    const minSubLvl = cDef?.subclassAvailableAtLevel || 3;
+    return lvl >= minSubLvl ? rawSub : '';
+  };
   if (Array.isArray(char.classes) && char.classes.length > 0) {
-    return char.classes.map(c => ({
-      classId: c.classId,
-      level: Math.max(1, Number(c.level) || 1),
-      subclassId: c.subclassId || ''
-    }));
+    return char.classes.map(c => {
+      const lvl = Math.max(1, Number(c.level) || 1);
+      return {
+        classId: c.classId,
+        level: lvl,
+        subclassId: resolveValidSubclassId(c.classId, lvl, c.subclassId)
+      };
+    });
   }
   const list = [];
   if (char.classId) {
+    const lvl = Math.max(1, Number(char.level) || 1);
     list.push({
       classId: char.classId,
-      level: Math.max(1, Number(char.level) || 1),
-      subclassId: char.subclassId || ''
+      level: lvl,
+      subclassId: resolveValidSubclassId(char.classId, lvl, char.subclassId)
     });
   }
   if (Array.isArray(char.multiclass)) {
     char.multiclass.forEach(m => {
       if (m && m.classId) {
+        const lvl = Math.max(1, Number(m.level) || 1);
         list.push({
           classId: m.classId,
-          level: Math.max(1, Number(m.level) || 1),
-          subclassId: m.subclassId || ''
+          level: lvl,
+          subclassId: resolveValidSubclassId(m.classId, lvl, m.subclassId)
         });
       }
     });
@@ -2399,14 +2410,6 @@ function calculateArmorClass(char) {
         allClasses.add(m.classId.toLowerCase());
     });
   }
-  if (char.subclassId)
-    allSubclasses.add(char.subclassId.toLowerCase());
-  if (char.multiclass && Array.isArray(char.multiclass)) {
-    char.multiclass.forEach((m) => {
-      if (m.subclassId)
-        allSubclasses.add(m.subclassId.toLowerCase());
-    });
-  }
   const abilitiesText = (char.specialAbilities || []).map((a) => `${a.name} ${a.description}`).join(" ").toLowerCase();
   const hasBarbarian = allClasses.has("barbaro") || abilitiesText.includes("bárbaro") || abilitiesText.includes("barbaro");
   const hasMonk = allClasses.has("monje") || abilitiesText.includes("monje");
@@ -2612,7 +2615,7 @@ function calculateHitPoints(char) {
     parts.push(`+${dwarfBonus} por Dureza Enana (1 PG × nv ${level})`);
   }
   const sorcererLvl = getClassLevel(char, "hechicero");
-  const isDraconicSorcerer = (sorcererLvl > 0 && char.subclassId === "linaje_draconico") || getCharacterClasses(char).some(c => c.classId === 'hechicero' && c.subclassId === 'linaje_draconico');
+  const isDraconicSorcerer = getCharacterClasses(char).some(c => c.classId === 'hechicero' && c.subclassId === 'linaje_draconico');
   if (isDraconicSorcerer) {
     const draconicBonus = sorcererLvl * 1;
     hp += draconicBonus;
@@ -3107,19 +3110,35 @@ function calculatePassiveInsightDetails(char) {
 
 function getCharacterVisionSense(char) {
   if (!char) return 'Visión Normal';
+  const warlockInvs = getCharacterWarlockInvocations(char);
+  const hasWitchSight = warlockInvs.includes('vista_bruja');
+  const hasDevilsSight = warlockInvs.includes('vista_del_diablo');
+  if (hasWitchSight && hasDevilsSight) {
+    return 'Vista del Diablo (36 m, oscuridad mágica) | Visión Verdadera (9 m)';
+  }
+  if (hasDevilsSight) {
+    return 'Vista del Diablo (36 m, oscuridad mágica)';
+  }
+  let baseSense = 'Visión Normal';
   if (char.sublineageId === 'drow') {
-    return 'Visión en la Oscuridad (36 m)';
+    baseSense = 'Visión en la Oscuridad (36 m)';
+  } else {
+    const speciesDef = DND55_SPECIES.find(s => s.id === char.speciesId);
+    if (speciesDef && Array.isArray(speciesDef.traits)) {
+      const dv = speciesDef.traits.find(t => t.name.toLowerCase().includes('oscuridad'));
+      if (dv) baseSense = dv.name;
+    }
+    if (baseSense === 'Visión Normal' && Array.isArray(char.specialAbilities)) {
+      const senseTrait = char.specialAbilities.find(sa => sa.isActive !== false && /oscuridad|ciega|verdadera|vibraci/i.test(sa.name));
+      if (senseTrait) baseSense = senseTrait.name;
+    }
   }
-  const speciesDef = DND55_SPECIES.find(s => s.id === char.speciesId);
-  if (speciesDef && Array.isArray(speciesDef.traits)) {
-    const dv = speciesDef.traits.find(t => t.name.toLowerCase().includes('oscuridad'));
-    if (dv) return dv.name;
+  if (hasWitchSight) {
+    return baseSense === 'Visión Normal'
+      ? 'Visión Verdadera (9 m)'
+      : `${baseSense} | Visión Verdadera (9 m)`;
   }
-  if (Array.isArray(char.specialAbilities)) {
-    const senseTrait = char.specialAbilities.find(sa => sa.isActive !== false && /oscuridad|ciega|verdadera|vibraci/i.test(sa.name));
-    if (senseTrait) return senseTrait.name;
-  }
-  return 'Visión Normal';
+  return baseSense;
 }
 
 const MAGIC_INITIATE_CONFIGS = {
@@ -3533,6 +3552,17 @@ function getInnateSpellsForCharacter(character) {
         freeCastPerLongRest: true
       });
     }
+  });
+
+  // --- 2b. CONJUROS POR INVOCACIONES SOBRENATURALES DE BRUJO (D&D 5.5 PHB 2024) ---
+  const warlockInvs = getResolvedWarlockInvocations(character);
+  warlockInvs.forEach(inv => {
+    if (!inv.grantedSpell) return;
+    const invSource = inv.id === 'pacto_cadena' ? 'Brujo: Pacto de la Cadena' : `Invocación: ${inv.name}`;
+    addSpell(inv.grantedSpell, invSource, {
+      ability: 'cha',
+      warlockInvocationSource: inv.id
+    });
   });
 
   // Dotes generales de conjuros (PHB 2024)
@@ -4465,6 +4495,357 @@ function getBackgroundToolGroups(bgDef) {
     return { entry, options };
   });
 }
+const DND55_WARLOCK_INVOCATIONS = [
+  // Nivel 1+ (PHB 2024: Pactos ahora son Invocaciones Sobrenaturales de Nv 1+)
+  {
+    id: "armadura_sombras",
+    name: "Armadura de Sombras",
+    minLevel: 1,
+    grantedSpell: "armadura_mago",
+    description: "Puedes lanzar Armadura de Mago sobre ti mismo a voluntad sin gastar espacios de conjuro ni componentes materiales."
+  },
+  {
+    id: "mente_sobrenatural",
+    name: "Mente Sobrenatural",
+    minLevel: 1,
+    description: "Tienes ventaja en las tiradas de salvación de Constitución que realices para mantener la concentración en un conjuro."
+  },
+  {
+    id: "pacto_cadena",
+    name: "Pacto de la Cadena",
+    minLevel: 1,
+    isPact: true,
+    grantedSpell: "encontrar_familiar",
+    description: "Aprendes Encontrar Familiar y puedes lanzarlo como acción de Magia. Tu familiar puede adoptar formas superiores (Duendecillo, Esfinge de Lore, Esqueleto, Pseudodragón, Quásit o Duende) y puedes ceder uno de tus ataques para que ataque."
+  },
+  {
+    id: "pacto_hoja",
+    name: "Pacto de la Hoja",
+    minLevel: 1,
+    isPact: true,
+    description: "Como acción adicional conjuras o vinculas un arma cuerpo a cuerpo mágica. Eres competente con ella, usas Carisma para ataque y daño, y puedes elegir que cause daño necrótico, psíquico o radiante."
+  },
+  {
+    id: "pacto_tomo",
+    name: "Pacto del Tomo",
+    minLevel: 1,
+    isPact: true,
+    description: "Tu patrón te entrega el Libro de las Sombras: eliges 3 trucos de cualquier lista de clase y 2 conjuros de nivel 1 con la etiqueta de Ritual que puedes lanzar mientras poseas el libro."
+  },
+  // Nivel 2+
+  {
+    id: "explosion_agonizante",
+    name: "Descarga Agonizante",
+    minLevel: 2,
+    prerequisiteText: "Nv 2, truco de brujo de daño",
+    description: "Eliges un truco de brujo que inflija daño: sumas tu modificador de Carisma a las tiradas de daño de ese truco."
+  },
+  {
+    id: "descarga_repulsora",
+    name: "Descarga Repulsora",
+    minLevel: 2,
+    prerequisiteText: "Nv 2, truco de brujo con ataque",
+    description: "Eliges un truco de brujo con tirada de ataque: al impactar a una criatura Grande o menor, puedes empujarla hasta 3 metros en línea recta lejos de ti."
+  },
+  {
+    id: "lanza_sobrenatural",
+    name: "Lanza Sobrenatural",
+    minLevel: 2,
+    prerequisiteText: "Nv 2, truco de brujo de daño",
+    description: "Eliges un truco de brujo que inflija daño y tenga alcance de al menos 3 m: su alcance aumenta en 9 m × tu nivel de brujo."
+  },
+  {
+    id: "lecciones_antiguos",
+    name: "Lecciones de los Antiguos",
+    minLevel: 2,
+    description: "Obtienes una dote de Origen de tu elección (puedes elegir esta invocación varias veces eligiendo una dote distinta cada vez)."
+  },
+  {
+    id: "mascara_mil_rostros",
+    name: "Máscara de Mil Rostros",
+    minLevel: 2,
+    grantedSpell: "disfrazarse",
+    description: "Puedes lanzar Disfrazarse a voluntad sin gastar espacios de conjuro."
+  },
+  {
+    id: "salto_sobrenatural",
+    name: "Salto de Otro Mundo",
+    minLevel: 2,
+    grantedSpell: "salto",
+    description: "Puedes lanzar Salto sobre ti mismo a voluntad sin gastar espacios de conjuro."
+  },
+  {
+    id: "vigor_demoniaco",
+    name: "Vigor Demoníaco",
+    minLevel: 2,
+    grantedSpell: "vida_falsa",
+    description: "Puedes lanzar Vida Falsa sobre ti mismo a voluntad sin gastar espacios de conjuro, obteniendo siempre el máximo posible en la tirada."
+  },
+  {
+    id: "visiones_brumosas",
+    name: "Visiones Brumosas",
+    minLevel: 2,
+    grantedSpell: "imagen_silenciosa",
+    description: "Puedes lanzar Imagen Silenciosa a voluntad sin gastar espacios de conjuro."
+  },
+  {
+    id: "vista_del_diablo",
+    name: "Vista del Diablo",
+    minLevel: 2,
+    description: "Ves con normalidad en la oscuridad, tanto mágica como no mágica, hasta una distancia de 36 metros (120 pies)."
+  },
+  // Nivel 5+
+  {
+    id: "castigo_sobrenatural",
+    name: "Castigo Sobrenatural",
+    minLevel: 5,
+    prerequisiteInvocation: "pacto_hoja",
+    prerequisiteText: "Nv 5, Pacto de la Hoja",
+    description: "Una vez por turno al impactar con tu arma del pacto, gastas un espacio de Magia del Pacto para infligir 1d8 + 1d8 por nivel de espacio de daño de fuerza y derribar a una criatura Enorme o menor."
+  },
+  {
+    id: "don_profundidades",
+    name: "Don de las Profundidades",
+    minLevel: 5,
+    grantedSpell: "respiracion_acuatica",
+    description: "Puedes respirar bajo el agua, obtienes velocidad de nado igual a tu velocidad y puedes lanzar Respiración Acuática 1 vez por descanso largo sin espacio."
+  },
+  {
+    id: "hoja_sedienta",
+    name: "Hoja Sedienta",
+    minLevel: 5,
+    prerequisiteInvocation: "pacto_hoja",
+    prerequisiteText: "Nv 5, Pacto de la Hoja",
+    description: "Obtienes Ataque Adicional con tu arma del pacto (puedes atacar dos veces al realizar la acción de Atacar)."
+  },
+  {
+    id: "investidura_amo_cadena",
+    name: "Investidura del Amo de la Cadena",
+    minLevel: 5,
+    prerequisiteInvocation: "pacto_cadena",
+    prerequisiteText: "Nv 5, Pacto de la Cadena",
+    description: "Tu familiar gana velocidad de vuelo o nado de 12 m, sus ataques causan daño radiante o necrótico y usa tu CD de conjuros. Como acción adicional puedes ordenarle atacar y como reacción concederle resistencia al daño."
+  },
+  {
+    id: "mirada_dos_mentes",
+    name: "Mirada de Dos Mentes",
+    minLevel: 5,
+    description: "Como acción adicional tocas a un humanoide voluntario y percibes a través de sus sentidos durante 1 minuto (o hasta 18 m). Puedes lanzar conjuros como si ocuparas su espacio."
+  },
+  {
+    id: "paso_unico_sombras",
+    name: "Uno con las Sombras",
+    minLevel: 5,
+    grantedSpell: "invisibilidad",
+    description: "Mientras estés en un área de luz tenue u oscuridad, puedes lanzar Invisibilidad sobre ti mismo sin gastar espacios de conjuro."
+  },
+  // Nivel 7+
+  {
+    id: "susurros_tumba",
+    name: "Susurros de la Tumba",
+    minLevel: 7,
+    grantedSpell: "hablar_con_los_muertos",
+    description: "Puedes lanzar Hablar con los Muertos a voluntad sin gastar espacios de conjuro."
+  },
+  // Nivel 9+
+  {
+    id: "don_protectores",
+    name: "Don de los Protectores",
+    minLevel: 9,
+    prerequisiteInvocation: "pacto_tomo",
+    prerequisiteText: "Nv 9, Pacto del Tomo",
+    description: "Las criaturas que escriban su nombre en tu Libro de las Sombras (máx. = mod. CAR) caen a 1 PG en lugar de 0 PG la primera vez que ocurra cada descanso largo."
+  },
+  {
+    id: "maestro_formas_innumerables",
+    name: "Maestro de Formas Innumerables",
+    minLevel: 9,
+    description: "Puedes lanzar Alterar el Propio Aspecto (Alter Self) a voluntad sin gastar espacios de conjuro."
+  },
+  {
+    id: "paso_ascendente",
+    name: "Paso Ascendente",
+    minLevel: 9,
+    grantedSpell: "levitar",
+    description: "Puedes lanzar Levitar sobre ti mismo a voluntad sin gastar espacios de conjuro."
+  },
+  {
+    id: "visiones_reinos_lejanos",
+    name: "Visiones de Reinos Lejanos",
+    minLevel: 9,
+    grantedSpell: "ojo_arcano",
+    description: "Puedes lanzar Ojo Arcano a voluntad sin gastar espacios de conjuro."
+  },
+  // Nivel 12+
+  {
+    id: "bebedor_vida",
+    name: "Bebedor de Vida",
+    minLevel: 12,
+    prerequisiteInvocation: "pacto_hoja",
+    prerequisiteText: "Nv 12, Pacto de la Hoja",
+    description: "Una vez por turno al impactar con tu arma del pacto, infliges 1d6 de daño necrótico, psíquico o radiante adicional y puedes gastar un Dado de Golpe para curarte la tirada + mod. CON."
+  },
+  {
+    id: "hoja_devoradora",
+    name: "Hoja Devoradora",
+    minLevel: 12,
+    prerequisiteInvocation: "hoja_sedienta",
+    prerequisiteText: "Nv 12, Hoja Sedienta",
+    description: "El Ataque Adicional de Hoja Sedienta pasa a otorgarte tres ataques con tu arma del pacto al realizar la acción de Atacar."
+  },
+  // Nivel 15+
+  {
+    id: "vista_bruja",
+    name: "Vista de Bruja",
+    minLevel: 15,
+    description: "Obtienes Visión Verdadera con un alcance de 9 metros (30 pies)."
+  }
+];
+
+function getWarlockMaxInvocations(warlockLevel) {
+  const lvl = Number(warlockLevel) || 0;
+  if (lvl < 1) return 0;
+  if (lvl === 1) return 1;
+  if (lvl <= 4) return 3;
+  if (lvl <= 6) return 5;
+  if (lvl <= 8) return 6;
+  if (lvl <= 11) return 7;
+  if (lvl <= 14) return 8;
+  if (lvl <= 17) return 9;
+  return 10;
+}
+
+function warlockInvocationPrereqMet(inv, warlockLevel, selectedIds = []) {
+  return Boolean(inv) &&
+    warlockLevel >= (inv.minLevel || 1) &&
+    (!inv.prerequisiteInvocation || selectedIds.includes(inv.prerequisiteInvocation));
+}
+
+function getCharacterWarlockInvocations(character) {
+  if (!character) return [];
+  const warlockLvl = getClassLevel(character, 'brujo');
+  if (warlockLvl < 1) return [];
+  const maxCount = getWarlockMaxInvocations(warlockLvl);
+
+  let raw = [];
+  if (Array.isArray(character.warlockInvocations)) {
+    raw = character.warlockInvocations;
+  } else if (character.classFeatureChoices?.pacto_brujo && ['pacto_hoja', 'pacto_tomo', 'pacto_cadena'].includes(character.classFeatureChoices.pacto_brujo)) {
+    raw = [character.classFeatureChoices.pacto_brujo];
+  }
+
+  const invById = new Map(DND55_WARLOCK_INVOCATIONS.map(inv => [inv.id, inv]));
+  let selected = Array.from(new Set(raw)).filter(id => {
+    const def = invById.get(id);
+    return def && warlockLvl >= (def.minLevel || 1);
+  });
+
+  // Eliminar iterativamente invocaciones cuyo prerrequisito falte
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const next = selected.filter(id => {
+      const def = invById.get(id);
+      return def && (!def.prerequisiteInvocation || selected.includes(def.prerequisiteInvocation));
+    });
+    if (next.length !== selected.length) {
+      selected = next;
+      changed = true;
+    }
+  }
+
+  return selected.slice(0, maxCount);
+}
+
+function getResolvedWarlockInvocations(character) {
+  const ids = getCharacterWarlockInvocations(character);
+  if (ids.length === 0) return [];
+  const invById = new Map(DND55_WARLOCK_INVOCATIONS.map(inv => [inv.id, inv]));
+  return ids
+    .map(id => invById.get(id))
+    .filter(Boolean)
+    .slice()
+    .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es'));
+}
+
+function syncCharacterWarlockInvocationSpells(character) {
+  if (!character) return false;
+  if (!Array.isArray(character.spells)) {
+    character.spells = [];
+  }
+
+  const savedMeta = new Map();
+  character.spells.forEach(sp => {
+    if (!sp || typeof sp !== 'object') return;
+    if (!sp.isAttackSpell && !sp.castAtLevel && !sp.customDamage) return;
+    const meta = {};
+    if (sp.isAttackSpell) meta.isAttackSpell = true;
+    if (sp.castAtLevel) meta.castAtLevel = sp.castAtLevel;
+    if (sp.customDamage) meta.customDamage = sp.customDamage;
+    if (sp.id) savedMeta.set(String(sp.id).toLowerCase().trim(), meta);
+    if (sp.name) savedMeta.set(String(sp.name).toLowerCase().trim(), meta);
+  });
+
+  const isOldInvInnate = (sp) => (
+    typeof sp === 'object' &&
+    sp !== null &&
+    Boolean(sp.isInnate) &&
+    (
+      Boolean(sp.warlockInvocationSource) ||
+      String(sp.source || '').startsWith('Invocación:') ||
+      sp.source === 'Brujo: Pacto de la Cadena'
+    )
+  );
+
+  const beforeJson = JSON.stringify(character.spells);
+  const filteredSpells = character.spells.filter(sp => !isOldInvInnate(sp));
+
+  const invs = getResolvedWarlockInvocations(character);
+  invs.forEach(inv => {
+    if (!inv.grantedSpell) return;
+    const raw = String(inv.grantedSpell).toLowerCase().trim();
+    const canon = DND55_CANONICAL_SPELLS.find(c =>
+      c.id === raw ||
+      c.name.toLowerCase() === raw ||
+      (Array.isArray(c.aliases) && c.aliases.some(a => a.toLowerCase() === raw))
+    );
+    const sourceLabel = inv.id === 'pacto_cadena' ? 'Brujo: Pacto de la Cadena' : `Invocación: ${inv.name}`;
+    const base = canon ? { ...canon } : {
+      id: raw.replace(/\s+/g, '_'),
+      name: inv.grantedSpell,
+      level: 0,
+      school: 'Conjuración',
+      castingTime: '1 acción',
+      range: 'Personal',
+      components: 'V, S',
+      duration: 'Instantáneo',
+      description: `Conjuro concedido por ${sourceLabel}.`
+    };
+    const meta = savedMeta.get((base.id || '').toLowerCase().trim()) || savedMeta.get((base.name || '').toLowerCase().trim()) || {};
+    const spObj = {
+      ...base,
+      ...meta,
+      source: sourceLabel,
+      isInnate: true,
+      isPrepared: true,
+      warlockInvocationSource: inv.id,
+      ability: 'cha'
+    };
+    const alreadyHas = filteredSpells.some(existing => {
+      const eName = typeof existing === 'string' ? existing : (existing?.name || existing?.id || '');
+      const eId = typeof existing === 'object' && existing !== null ? (existing.id || '') : '';
+      return eName.toLowerCase().trim() === (spObj.name || '').toLowerCase().trim() ||
+        (spObj.id && eId && eId.toLowerCase().trim() === spObj.id.toLowerCase().trim());
+    });
+    if (!alreadyHas) {
+      filteredSpells.push(spObj);
+    }
+  });
+
+  character.spells = filteredSpells;
+  return JSON.stringify(character.spells) !== beforeJson;
+}
+
 const DND55_CLASS_FEATURE_CHOICES = [
   {
     id: "clerigo_orden_divina",
@@ -4511,31 +4892,6 @@ const DND55_CLASS_FEATURE_CHOICES = [
         id: "naturalista",
         name: "Naturalista",
         description: "Erudito de las energ\xEDas de la creaci\xF3n. Conoces 1 truco primigenio adicional y sumas tu modificador de Sabidur\xEDa a pruebas de Inteligencia (Naturaleza y Arcanos)."
-      }
-    ]
-  },
-  {
-    id: "brujo_pacto",
-    classId: "brujo",
-    level: 1,
-    featureName: "Invocaci\xF3n de Pacto (Nivel 1)",
-    featureKey: "pacto_brujo",
-    description: "En D&D 2024, sellas tu pacto eldritch mediante un don sobrenatural de tu patr\xF3n:",
-    options: [
-      {
-        id: "pacto_hoja",
-        name: "Pacto de la Hoja",
-        description: "Creas o vinculas un arma cuerpo a cuerpo m\xE1gica. Usas tu modificador de Carisma para tiradas de ataque y da\xF1o en vez de Fuerza o Destreza."
-      },
-      {
-        id: "pacto_tomo",
-        name: "Pacto del Tomo",
-        description: "Tu patr\xF3n te entrega el Libro de las Sombras. Conoces 3 trucos adicionales de cualquier clase y 2 conjuros de nivel 1 con la etiqueta de Ritual."
-      },
-      {
-        id: "pacto_cadena",
-        name: "Pacto de la Cadena",
-        description: "Aprendes el conjuro Encuentra Familiar mejorado. Tu familiar puede adoptar formas superiores como Qu\xE1sit, Duendecillo, Pseudodrag\xF3n o Esqueleto."
       }
     ]
   }
@@ -4812,6 +5168,13 @@ function getScaledFeatureInfo(feature, classId, classLevel, character, scores) {
     scaledDesc = `Como acción tocas a una criatura y gastas de 1 a 10 puntos de concentración: el objetivo debe superar una salvación de Constitución (CD ${mDc}) o sufrir 2d10 de daño necrótico por cada punto gastado (o mitad en éxito).`;
   }
 
+  // Brujo: Invocaciones Sobrenaturales (PHB 2024)
+  if (cls === 'brujo' && lower.includes('invocaciones sobrenaturales')) {
+    const maxInvs = getWarlockMaxInvocations(lvl);
+    scaledName = `Invocaciones Sobrenaturales (${maxInvs} ${maxInvs === 1 ? 'invocación' : 'invocaciones'})`;
+    scaledDesc = `Dispones de ${maxInvs} ${maxInvs === 1 ? 'Invocación Sobrenatural' : 'Invocaciones Sobrenaturales'} a nivel ${lvl} de brujo. En D&D 2024, los Pactos (Pacto de la Hoja, Pacto de la Cadena y Pacto del Tomo) son invocaciones de nivel 1+.`;
+  }
+
   return { name: scaledName, description: scaledDesc, dc, dcFormula };
 }
 
@@ -4994,6 +5357,7 @@ function getResolvedCharacterFeatures(character) {
       source: "Elfo"
     });
   }
+  const warlockInvocations = getResolvedWarlockInvocations(character);
   return {
     classChoices,
     coreClassFeatures,
@@ -5003,6 +5367,7 @@ function getResolvedCharacterFeatures(character) {
     generalFeat,
     fightingStyle,
     fightingStyles: fightingStylesList,
+    warlockInvocations,
     speciesTraits
   };
 }
@@ -6515,6 +6880,12 @@ export {
   DND55_CANONICAL_SPELLS,
   DND55_CLASSES,
   DND55_CLASS_FEATURE_CHOICES,
+  DND55_WARLOCK_INVOCATIONS,
+  getWarlockMaxInvocations,
+  warlockInvocationPrereqMet,
+  getCharacterWarlockInvocations,
+  getResolvedWarlockInvocations,
+  syncCharacterWarlockInvocationSpells,
   DND55_FIGHTING_STYLES,
   DND55_GENERAL_FEATS,
   DND55_MULTICLASS_RULES,

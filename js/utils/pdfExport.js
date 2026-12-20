@@ -24,6 +24,7 @@ import {
   getClassName,
   getSubclassName,
   getCharacterFullClassTitle,
+  getCharacterClasses,
   getCharacterHitDicePool,
   getClassLevel,
   getResolvedFeatsForCharacter,
@@ -346,7 +347,7 @@ export async function generateFilledDndPdfBytes(char) {
   const fullSpecies = sublineageName ? `${speciesName} (${sublineageName})` : speciesName;
   const backgroundName = getBackgroundName(char);
   const className = getClassName(char.classId);
-  const subclassName = getSubclassName(char.subclassId);
+  const subclassName = getSubclassName(getCharacterClasses(char)[0]?.subclassId);
   const fullClass = getCharacterFullClassTitle(char);
   const classDef = DND55_CLASSES.find(c => c.id === char.classId);
 
@@ -522,6 +523,12 @@ export async function generateFilledDndPdfBytes(char) {
     resolvedFeatures.classChoices.forEach(c => {
       const desc = c.description ? `: ${c.description}` : '';
       classFeatureLines.push(`• ${c.featureName} (${c.choiceName})${desc}`);
+    });
+  }
+  if (resolvedFeatures.warlockInvocations && resolvedFeatures.warlockInvocations.length > 0) {
+    resolvedFeatures.warlockInvocations.forEach(inv => {
+      const desc = inv.description ? `: ${inv.description}` : '';
+      classFeatureLines.push(`• Invocación (${inv.name})${desc}`);
     });
   }
   if (resolvedFeatures.fightingStyle) {

@@ -5,7 +5,7 @@
 
 import { repairMojibake } from './formatters.js';
 import { DND55_PRESET_ITEMS } from '../constants/spellsAndItems.js';
-import { getMinXpForLevel } from '../constants/dnd55Rules.js';
+import { DND55_CLASSES, getMinXpForLevel } from '../constants/dnd55Rules.js';
 import { isSafeExternalImageUrl, isSafeAvatarDataUrl } from './imageValidator.js';
 
 export const STORAGE_KEYS = {
@@ -109,6 +109,42 @@ export function sanitizeCharacter(char) {
   const currentXp = Math.max(0, Math.round(Number(char.xp) || 0));
   const sanitizedXp = currentXp < minXp ? minXp : currentXp;
 
+  const validSubFor = (classId, lvl, subId) => {
+    if (!subId) return '';
+    const cDef = DND55_CLASSES.find(cd => cd.id === classId);
+    const minLvl = cDef?.subclassAvailableAtLevel || 3;
+    return (Number(lvl) || 1) >= minLvl ? subId : '';
+  };
+
+  const sanitizedClasses = (Array.isArray(char.classes) && char.classes.length > 0)
+    ? char.classes.map(c => {
+        const lvl = Math.max(1, Number(c.level) || 1);
+        return {
+          ...c,
+          level: lvl,
+          subclassId: validSubFor(c.classId, lvl, c.subclassId || '')
+        };
+      })
+    : undefined;
+
+  const sanitizedMulticlass = Array.isArray(char.multiclass)
+    ? char.multiclass.map(m => {
+        if (!m || !m.classId) return m;
+        const lvl = Math.max(1, Number(m.level) || 1);
+        return {
+          ...m,
+          level: lvl,
+          subclassId: validSubFor(m.classId, lvl, m.subclassId || '')
+        };
+      })
+    : undefined;
+
+  const primaryClassId = sanitizedClasses?.[0]?.classId || char.classId || 'guerrero';
+  const primaryClassLvl = sanitizedClasses?.[0]?.level || sanitizedLevel;
+  const sanitizedSubclassId = sanitizedClasses
+    ? (sanitizedClasses[0].subclassId || '')
+    : validSubFor(primaryClassId, primaryClassLvl, char.subclassId || '');
+
   return {
     ...char,
     id: char.id || `char_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
@@ -132,11 +168,14 @@ export function sanitizeCharacter(char) {
     originFeat: char.originFeat || 'Alerta',
     originFeatChoices: char.originFeatChoices || null,
     baseAbilityScores: baseScores,
-    classId: char.classId || 'guerrero',
-    subclassId: char.subclassId || '',
+    classId: primaryClassId,
+    subclassId: sanitizedSubclassId,
+    ...(sanitizedClasses ? { classes: sanitizedClasses } : {}),
+    ...(sanitizedMulticlass ? { multiclass: sanitizedMulticlass } : {}),
     chosenClassSkills: Array.isArray(char.chosenClassSkills) ? char.chosenClassSkills : ['Atletismo', 'Percepción'],
     fightingStyle: char.fightingStyle || '',
     classFeatureChoices: typeof char.classFeatureChoices === 'object' && char.classFeatureChoices !== null ? char.classFeatureChoices : {},
+    warlockInvocations: Array.isArray(char.warlockInvocations) ? char.warlockInvocations : undefined,
     level4Choice: char.level4Choice || null,
     level6Choice: char.level6Choice || null,
     level8Choice: char.level8Choice || null,

@@ -198,7 +198,7 @@ export class BastionManagerModule {
           <div>
             <div class="d-flex align-items-center flex-wrap gap-2">
               <select id="select-active-bastion" class="form-select form-select-sm bg-dark border-warning text-warning fw-bold" style="width: auto; min-width: 210px;">
-                ${campBastions.map(b => `
+                ${campBastions.slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'es')).map(b => `
                   <option value="${b.id}" ${b.id === activeBastion.id ? 'selected' : ''}>
                     ${escapeHtml(b.name)} ${(b.ownerCharacterIds || []).length > 1 ? '(Combinado)' : ''}
                   </option>
@@ -473,7 +473,7 @@ export class BastionManagerModule {
                           <span class="text-warning fw-semibold" style="font-size: 0.7rem;">Orden Turno:</span>
                           <select class="form-select form-select-sm bg-dark border-secondary text-light py-0 px-2 pe-4 select-facility-order" data-fac-id="${fac.id}" style="width: auto; height: 22px; font-size: 0.71rem;" ${(economy.isMaintainAll || fac.isDamaged) ? 'disabled' : ''}>
                             <option value="none" ${(!fac.currentOrder || fac.currentOrder === 'none') ? 'selected' : ''}>Mantener / Reposo</option>
-                            ${BASTION_ORDERS.filter(o => o.scope === 'facility').map(o => `
+                            ${BASTION_ORDERS.filter(o => o.scope === 'facility').slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'es')).map(o => `
                               <option value="${o.id}" ${fac.currentOrder === o.id ? 'selected' : ''}>
                                 ${escapeHtml(o.name.split(' (')[0])}${fac.allowedOrder === o.id ? ' ★' : ''}
                               </option>
@@ -745,7 +745,7 @@ export class BastionManagerModule {
               <label class="form-label small text-secondary mb-1">PJ Asignado</label>
               <select id="select-fac-owner" class="form-select form-select-sm bg-dark text-light border-secondary">
                 <option value="">Compartida / General</option>
-                ${campaignChars.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('')}
+                ${campaignChars.slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'es')).map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('')}
               </select>
             </div>
             <div class="col-12">
@@ -760,7 +760,7 @@ export class BastionManagerModule {
               <label class="form-label small text-warning mb-1">Orden Principal</label>
               <select id="select-fac-allowed-order" class="form-select form-select-sm bg-dark text-light border-secondary">
                 <option value="">Ninguna (Básica)</option>
-                ${BASTION_ORDERS.filter(o => o.scope === 'facility').map(o => `<option value="${o.id}">${escapeHtml(o.name)}</option>`).join('')}
+                ${BASTION_ORDERS.filter(o => o.scope === 'facility').slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'es')).map(o => `<option value="${o.id}">${escapeHtml(o.name)}</option>`).join('')}
               </select>
             </div>
             <div class="col-4 col-sm-2">
@@ -807,14 +807,14 @@ export class BastionManagerModule {
             <div class="col-12 col-sm-5">
               <label class="form-label small text-warning mb-1">Rol</label>
               <select id="select-staff-role" class="form-select form-select-sm bg-dark text-light border-secondary">
-                ${BASTION_STAFF_ROLES.map(r => `<option value="${r.id}">${escapeHtml(r.name)}</option>`).join('')}
+                ${BASTION_STAFF_ROLES.slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'es')).map(r => `<option value="${r.id}">${escapeHtml(r.name)}</option>`).join('')}
               </select>
             </div>
             <div class="col-12 col-sm-8">
               <label class="form-label small text-secondary mb-1">Instalación Asignada (opcional)</label>
               <select id="select-staff-facility" class="form-select form-select-sm bg-dark text-light border-secondary">
                 <option value="">General / Guarnición del Baluarte</option>
-                ${(activeBastion?.facilities || []).map(f => `<option value="${f.id}">${escapeHtml(f.name)}</option>`).join('')}
+                ${(activeBastion?.facilities || []).slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'es')).map(f => `<option value="${f.id}">${escapeHtml(f.name)}</option>`).join('')}
               </select>
             </div>
             <div class="col-12 col-sm-4">
@@ -870,7 +870,7 @@ export class BastionManagerModule {
       sel.innerHTML = `
         <option value="custom">✨ Instalación Básica Personalizada</option>
         <optgroup label="Instalaciones Básicas Oficiales (DMG 2024)">
-          ${BASTION_BASIC_FACILITIES.map(b => `<option value="${b.id}" ${selectedTemplateId === b.id ? 'selected' : ''}>${escapeHtml(b.name)}</option>`).join('')}
+          ${BASTION_BASIC_FACILITIES.slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'es')).map(b => `<option value="${b.id}" ${selectedTemplateId === b.id ? 'selected' : ''}>${escapeHtml(b.name)}</option>`).join('')}
         </optgroup>
       `;
     } else {
@@ -879,7 +879,7 @@ export class BastionManagerModule {
         <option value="custom">✨ Instalación Especial Personalizada</option>
         ${tiers.map(lvl => `
           <optgroup label="Nivel ${lvl}+ (DMG 2024)">
-            ${BASTION_SPECIAL_FACILITIES.filter(f => f.minLevel === lvl).map(f => `
+            ${BASTION_SPECIAL_FACILITIES.filter(f => f.minLevel === lvl).slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'es')).map(f => `
               <option value="${f.id}" ${selectedTemplateId === f.id ? 'selected' : ''}>
                 ${escapeHtml(f.name)} [Nv ${f.minLevel}+]
               </option>

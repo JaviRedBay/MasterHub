@@ -446,36 +446,9 @@ class App {
       }
     });
 
-    document.getElementById('btn-sync-all-folder')?.addEventListener('click', async () => {
+    document.getElementById('btn-merge-sync-folder')?.addEventListener('click', async () => {
       if (fileRepo.isBusy) return;
-      const repoLabel = fileRepo.repoType === 'gdrive' ? 'Google Drive' : `la carpeta local "${fileRepo.folderName}"`;
-      const confirmed = await showConfirmModal({
-        title: 'Sobrescribir Repositorio con Datos Actuales',
-        message: `¿Guardar todos tus datos actuales en ${repoLabel}? Se sobrescribirán los archivos guardados en el repositorio con las campañas y personajes que tienes ahora mismo en la aplicación.`,
-        confirmText: 'Guardar y Sobrescribir',
-        cancelText: 'Cancelar',
-        danger: false,
-        icon: 'refresh-cw'
-      });
-      if (confirmed) {
-        await store.syncAllToFileRepository();
-      }
-    });
-
-    document.getElementById('btn-load-all-folder')?.addEventListener('click', async () => {
-      if (fileRepo.isBusy) return;
-      const repoLabel = fileRepo.repoType === 'gdrive' ? 'Google Drive' : `la carpeta local "${fileRepo.folderName}"`;
-      const confirmed = await showConfirmModal({
-        title: 'Recargar y Sobrescribir desde Repositorio',
-        message: `¿Recargar todos los datos desde ${repoLabel}? Se sobrescribirán las campañas y personajes actuales de la aplicación con el contenido guardado en el repositorio.`,
-        confirmText: 'Recargar y Sobrescribir',
-        cancelText: 'Cancelar',
-        danger: true,
-        icon: 'folder-down'
-      });
-      if (confirmed) {
-        await store.loadAllFromFileRepository();
-      }
+      await store.syncWithFileRepository();
     });
 
     // --- COPIAS DE SEGURIDAD MANUALES EN JSON ---
@@ -562,8 +535,7 @@ class App {
     const btnConnectGdrive = document.getElementById('btn-connect-gdrive');
     const gdriveClientIdInput = document.getElementById('gdrive-client-id-input');
     const firefoxNotice = document.getElementById('firefox-repo-notice');
-    const btnSync = document.getElementById('btn-sync-all-folder');
-    const btnLoad = document.getElementById('btn-load-all-folder');
+    const btnMergeSync = document.getElementById('btn-merge-sync-folder');
     const btnDisconnect = document.getElementById('btn-disconnect-folder');
     const btnExportJson = document.getElementById('btn-export-json');
     const importJsonInput = document.getElementById('import-json-file');
@@ -582,7 +554,7 @@ class App {
     }
 
     // Bloquear/desbloquear controles de carga y guardado mientras conecta o descarga
-    [btnConnectGdrive, gdriveClientIdInput, btnSync, btnLoad, btnDisconnect, btnExportJson, importJsonInput, btnResetData, closeBackupBtn].forEach(el => {
+    [btnConnectGdrive, gdriveClientIdInput, btnMergeSync, btnDisconnect, btnExportJson, importJsonInput, btnResetData, closeBackupBtn].forEach(el => {
       if (el) el.disabled = isBusy;
     });
     if (labelImportJson) {
@@ -645,10 +617,8 @@ class App {
       if (folderNameEl) folderNameEl.textContent = status.folderName;
       if (lastSyncEl) lastSyncEl.textContent = status.lastSyncTime || 'Conectado recientemente';
 
-      btnSync?.classList.remove('d-none');
-      btnSync?.classList.add('d-flex');
-      btnLoad?.classList.remove('d-none');
-      btnLoad?.classList.add('d-flex');
+      btnMergeSync?.classList.remove('d-none');
+      btnMergeSync?.classList.add('d-flex');
       btnDisconnect?.classList.remove('d-none');
       btnDisconnect?.classList.add('d-flex');
     } else {
@@ -679,10 +649,8 @@ class App {
       }
       if (details) details.classList.add('d-none');
 
-      btnSync?.classList.add('d-none');
-      btnSync?.classList.remove('d-flex');
-      btnLoad?.classList.add('d-none');
-      btnLoad?.classList.remove('d-flex');
+      btnMergeSync?.classList.add('d-none');
+      btnMergeSync?.classList.remove('d-flex');
       btnDisconnect?.classList.add('d-none');
       btnDisconnect?.classList.remove('d-flex');
     }

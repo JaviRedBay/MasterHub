@@ -341,6 +341,11 @@ export class FileRepositoryManager {
   }
 
   async readLocalJson(fileName, subfolder = null) {
+    const res = await this.readLocalJsonWithMeta(fileName, subfolder);
+    return res ? res.data : null;
+  }
+
+  async readLocalJsonWithMeta(fileName, subfolder = null) {
     try {
       let targetDir = this.dirHandle;
       if (subfolder) {
@@ -352,7 +357,8 @@ export class FileRepositoryManager {
       if (text.charCodeAt(0) === 0xFEFF) {
         text = text.slice(1);
       }
-      return JSON.parse(text);
+      const modifiedIso = file.lastModified ? new Date(file.lastModified).toISOString() : null;
+      return { data: JSON.parse(text), modifiedTime: modifiedIso };
     } catch (err) {
       if (err.name === 'NotFoundError') return null;
       console.warn(`[FileRepository] Error leyendo local ${fileName}:`, err);
@@ -467,7 +473,7 @@ export class FileRepositoryManager {
     if (isFolder) {
       q += ` and mimeType = 'application/vnd.google-apps.folder'`;
     }
-    const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,mimeType)`;
+    const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,mimeType,modifiedTime)`;
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${this.gdrive.token}` }
     });
@@ -556,9 +562,14 @@ export class FileRepositoryManager {
   }
 
   async readDriveJson(fileName, parentFolderId = null) {
+    const res = await this.readDriveJsonWithMeta(fileName, parentFolderId);
+    return res ? res.data : null;
+  }
+
+  async readDriveJsonWithMeta(fileName, parentFolderId = null, knownFile = null) {
     if (!this.gdrive.token) return null;
     const targetFolderId = parentFolderId || this.gdrive.folderId;
-    const item = await this.findDriveItem(fileName, targetFolderId, false);
+    const item = knownFile || (await this.findDriveItem(fileName, targetFolderId, false));
     if (!item) return null;
 
     const url = `https://www.googleapis.com/drive/v3/files/${item.id}?alt=media`;
@@ -570,7 +581,7 @@ export class FileRepositoryManager {
     if (text.charCodeAt(0) === 0xFEFF) {
       text = text.slice(1);
     }
-    return JSON.parse(text);
+    return { data: JSON.parse(text), modifiedTime: item.modifiedTime || null };
   }
 
   async deleteDriveFile(fileName, parentFolderId = null) {
@@ -646,10 +657,105 @@ export class FileRepositoryManager {
     }, delayMs));
   }
 
-  async saveCharacter(character) {
+  applyFallbackUpdatedAt(payload, fallbackIso) {
+    if (!fallbackIso || !payload) return payload;
+    const patch = (item) => {
+      if (item && typeof item === 'object' && !item.updatedAt) {
+        item.updatedAt = fallbackIso;
+      }
+    };
+    if (Array.isArray(payload)) {
+      payload.forEach(patch);
+    } else if (typeof payload === 'object') {
+      patch(payload);
+    }
+    return payload;
+  }
+
+  async readJsonFileWithMeta(fileName, subfolder = null) {
+    if (!this.isConnected) return null;
+    if (this.repoType === 'local') {
+      return await this.readLocalJsonWithMeta(fileName, subfolder);
+    } else if (this.repoType === 'gdrive') {
+      const parentId = subfolder === 'characters' ? this.gdrive.charactersFolderId : this.gdrive.folderId;
+      return await this.readDriveJsonWithMeta(fileName, parentId);
+    }
+    return null;
+  }
+
+  /**
+   * Elimina archivos de personajes huérfanos (si `keepIdsSet` está definido)
+   * o duplicados antiguos generados al renombrar un PJ (`expectedFileNameByIdMap`).
+   */
+  async cleanupStaleCharacterFiles(keepIdsSet = null, expectedFileNameByIdMap = null) {
+    if (!this.isConnected) return;
+    const shouldDelete = (fileName) => {
+      if (!fileName || !fileName.endsWith('.json')) return false;
+      if (expectedFileNameByIdMap) {
+        for (const [charId, expectedName] of expectedFileNameByIdMap.entries()) {
+          if (fileName.endsWith(`_${charId}.json`) && fileName !== expectedName) {
+            return true;
+          }
+        }
+      }
+      if (keepIdsSet) {
+        let belongsToKept = false;
+        for (const charId of keepIdsSet) {
+          if (fileName.endsWith(`_${charId}.json`)) {
+            belongsToKept = true;
+            break;
+          }
+        }
+        if (!belongsToKept) return true;
+      }
+      return false;
+    };
+
+    if (this.repoType === 'local') {
+      try {
+        if (await this.isProtectedAppDirectory(this.dirHandle)) return;
+        const charsDir = await this.getLocalSubdirectory('characters', false);
+        const toRemove = [];
+        for await (const [name, handle] of charsDir.entries()) {
+          if (handle.kind === 'file' && shouldDelete(name)) {
+            toRemove.push(name);
+          }
+        }
+        for (const name of toRemove) {
+          await charsDir.removeEntry(name);
+        }
+      } catch (err) {
+        console.warn('[FileRepository] Error limpiando archivos antiguos locales:', err);
+      }
+    } else if (this.repoType === 'gdrive') {
+      try {
+        const q = `'${this.gdrive.charactersFolderId}' in parents and trashed = false`;
+        const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)`, {
+          headers: { Authorization: `Bearer ${this.gdrive.token}` }
+        });
+        const data = await res.json();
+        for (const file of data.files || []) {
+          if (shouldDelete(file.name)) {
+            await fetch(`https://www.googleapis.com/drive/v3/files/${file.id}`, {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${this.gdrive.token}` }
+            });
+          }
+        }
+      } catch (err) {
+        console.warn('[FileRepository] Error limpiando archivos antiguos en Drive:', err);
+      }
+    }
+  }
+
+  async saveCharacter(character, { skipDuplicateCleanup = false } = {}) {
     if (!this.isConnected || !character || !character.id) return false;
     const fileName = this.getCharacterFileName(character);
-    return await this.writeJsonFile(fileName, character, 'characters');
+    const ok = await this.writeJsonFile(fileName, character, 'characters');
+    if (ok && !skipDuplicateCleanup) {
+      await this.cleanupStaleCharacterFiles(null, new Map([[character.id, fileName]]));
+    }
+    return ok;
   }
 
   async deleteCharacter(characterId) {
@@ -719,7 +825,7 @@ export class FileRepositoryManager {
     }, delayMs));
   }
 
-  async exportAllToFolder(fullState) {
+  async exportAllToFolder(fullState, { pruneRemovedCharacters = false } = {}) {
     if (!this.isConnected) return false;
     this.notifyStatus({ syncing: true, message: 'Guardando datos en el repositorio...' });
     try {
@@ -732,11 +838,18 @@ export class FileRepositoryManager {
       if (Array.isArray(fullState.btrsHistory)) {
         await this.writeJsonFile('btrs_history.json', fullState.btrsHistory);
       }
+      const expectedMap = new Map();
+      const keepIds = new Set();
       if (Array.isArray(fullState.characters)) {
         for (const char of fullState.characters) {
-          await this.saveCharacter(char);
+          if (char && char.id) {
+            keepIds.add(char.id);
+            expectedMap.set(char.id, this.getCharacterFileName(char));
+          }
+          await this.saveCharacter(char, { skipDuplicateCleanup: true });
         }
       }
+      await this.cleanupStaleCharacterFiles(pruneRemovedCharacters ? keepIds : null, expectedMap);
       await this.writeJsonFile('master_backup_full.json', fullState);
       this.lastSyncTime = new Date().toLocaleTimeString();
       this.notifyStatus({ syncing: false, message: 'Sincronizado al 100% en el repositorio.' });
@@ -744,6 +857,49 @@ export class FileRepositoryManager {
     } catch (err) {
       console.error('[FileRepository] Error en exportAllToFolder:', err);
       this.notifyStatus({ syncing: false, error: 'Error durante la sincronización.' });
+      return false;
+    }
+  }
+
+  /**
+   * Escribe únicamente las colecciones y personajes modificados según el plan de mezclado.
+   */
+  async writeMergedChangesToFolder(fullState, writePlan = {}) {
+    if (!this.isConnected) return false;
+    this.notifyStatus({ syncing: true, message: 'Actualizando elementos mezclados en el repositorio...' });
+    try {
+      let wroteAny = false;
+      if (writePlan.writeCampaigns && Array.isArray(fullState.campaigns)) {
+        await this.writeJsonFile('campaigns.json', fullState.campaigns);
+        wroteAny = true;
+      }
+      if (writePlan.writeBastions && Array.isArray(fullState.bastions)) {
+        await this.writeJsonFile('bastions.json', fullState.bastions);
+        wroteAny = true;
+      }
+      if (writePlan.writeBtrs && Array.isArray(fullState.btrsHistory)) {
+        await this.writeJsonFile('btrs_history.json', fullState.btrsHistory);
+        wroteAny = true;
+      }
+      if (Array.isArray(writePlan.charsToWrite) && writePlan.charsToWrite.length > 0) {
+        const expectedMap = new Map();
+        for (const char of writePlan.charsToWrite) {
+          if (!char || !char.id) continue;
+          expectedMap.set(char.id, this.getCharacterFileName(char));
+          await this.saveCharacter(char, { skipDuplicateCleanup: true });
+          wroteAny = true;
+        }
+        await this.cleanupStaleCharacterFiles(null, expectedMap);
+      }
+      if (wroteAny) {
+        await this.writeJsonFile('master_backup_full.json', fullState);
+      }
+      this.lastSyncTime = new Date().toLocaleTimeString();
+      this.notifyStatus({ syncing: false, message: 'Sincronizado al 100% en el repositorio.' });
+      return true;
+    } catch (err) {
+      console.error('[FileRepository] Error en writeMergedChangesToFolder:', err);
+      this.notifyStatus({ syncing: false, error: 'Error durante la sincronización mezclada.' });
       return false;
     }
   }
@@ -759,14 +915,14 @@ export class FileRepositoryManager {
       let bastions = [];
       let btrsHistory = [];
 
-      const loadedCampaigns = await this.readJsonFile('campaigns.json');
-      if (Array.isArray(loadedCampaigns) && loadedCampaigns.length > 0) {
-        campaigns = loadedCampaigns;
+      const loadedCampaignsMeta = await this.readJsonFileWithMeta('campaigns.json');
+      if (loadedCampaignsMeta && Array.isArray(loadedCampaignsMeta.data) && loadedCampaignsMeta.data.length > 0) {
+        campaigns = this.applyFallbackUpdatedAt(loadedCampaignsMeta.data, loadedCampaignsMeta.modifiedTime);
       }
 
-      const loadedBastions = await this.readJsonFile('bastions.json');
-      if (Array.isArray(loadedBastions)) {
-        bastions = loadedBastions;
+      const loadedBastionsMeta = await this.readJsonFileWithMeta('bastions.json');
+      if (loadedBastionsMeta && Array.isArray(loadedBastionsMeta.data)) {
+        bastions = this.applyFallbackUpdatedAt(loadedBastionsMeta.data, loadedBastionsMeta.modifiedTime);
       }
 
       const loadedBtrs = await this.readJsonFile('btrs_history.json');
@@ -779,8 +935,11 @@ export class FileRepositoryManager {
           const charsDir = await this.getLocalSubdirectory('characters', false);
           for await (const [name, handle] of charsDir.entries()) {
             if (handle.kind === 'file' && name.endsWith('.json')) {
-              const charData = await this.readJsonFile(name, 'characters');
-              if (charData && charData.id) characters.push(charData);
+              const charMeta = await this.readLocalJsonWithMeta(name, 'characters');
+              const charData = charMeta?.data;
+              if (charData && charData.id) {
+                characters.push(this.applyFallbackUpdatedAt(charData, charMeta.modifiedTime));
+              }
             }
           }
         } catch (e) {
@@ -789,14 +948,17 @@ export class FileRepositoryManager {
       } else if (this.repoType === 'gdrive') {
         try {
           const q = `'${this.gdrive.charactersFolderId}' in parents and trashed = false`;
-          const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)`, {
+          const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,modifiedTime)`, {
             headers: { Authorization: `Bearer ${this.gdrive.token}` }
           });
           const data = await res.json();
           for (const file of data.files || []) {
             if (file.name.endsWith('.json')) {
-              const charData = await this.readDriveJson(file.name, this.gdrive.charactersFolderId);
-              if (charData && charData.id) characters.push(charData);
+              const charMeta = await this.readDriveJsonWithMeta(file.name, this.gdrive.charactersFolderId, file);
+              const charData = charMeta?.data;
+              if (charData && charData.id) {
+                characters.push(this.applyFallbackUpdatedAt(charData, charMeta.modifiedTime || file.modifiedTime));
+              }
             }
           }
         } catch (e) {
@@ -805,15 +967,17 @@ export class FileRepositoryManager {
       }
 
       if (characters.length === 0) {
-        const snapshot = await this.readJsonFile('master_backup_full.json');
+        const snapshotMeta = await this.readJsonFileWithMeta('master_backup_full.json');
+        const snapshot = snapshotMeta?.data;
+        const snapFallback = snapshot?.exportedAt || snapshotMeta?.modifiedTime || null;
         if (snapshot && Array.isArray(snapshot.characters)) {
-          characters = snapshot.characters;
+          characters = this.applyFallbackUpdatedAt(snapshot.characters, snapFallback);
         }
         if (campaigns.length === 0 && snapshot && Array.isArray(snapshot.campaigns)) {
-          campaigns = snapshot.campaigns;
+          campaigns = this.applyFallbackUpdatedAt(snapshot.campaigns, snapFallback);
         }
         if (bastions.length === 0 && snapshot && Array.isArray(snapshot.bastions)) {
-          bastions = snapshot.bastions;
+          bastions = this.applyFallbackUpdatedAt(snapshot.bastions, snapFallback);
         }
       }
 

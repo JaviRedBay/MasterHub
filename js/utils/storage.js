@@ -92,14 +92,35 @@ export function removeFromStorage(key) {
 }
 
 /**
+ * Normaliza una fecha ISO o válida. Devuelve null si no es válida.
+ * @param {*} rawVal
+ * @param {*} fallbackVal
+ * @returns {string|null}
+ */
+function resolveTimestamp(rawVal, fallbackVal = null) {
+  if (rawVal) {
+    const ms = Date.parse(rawVal);
+    if (!Number.isNaN(ms)) return new Date(ms).toISOString();
+  }
+  if (fallbackVal) {
+    const ms = Date.parse(fallbackVal);
+    if (!Number.isNaN(ms)) return new Date(ms).toISOString();
+  }
+  return null;
+}
+
+/**
  * Sanitiza un objeto de personaje asegurando que contenga todos los campos mínimos requeridos.
  * @param {Object} char Objeto personaje potencialmente incompleto
+ * @param {Object} [options] Opciones de sanitización ({ touchUpdatedAt: boolean })
  * @returns {Object} Personaje sanitizado
  */
-export function sanitizeCharacter(char) {
+export function sanitizeCharacter(char, options = {}) {
   if (!char || typeof char !== 'object') {
     char = {};
   }
+  const opts = (options && typeof options === 'object') ? options : {};
+  const touchUpdatedAt = Boolean(opts.touchUpdatedAt);
   char = deepRepairMojibake(char);
 
   const defaultScores = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 };
@@ -248,31 +269,45 @@ export function sanitizeCharacter(char) {
     isActiveInMasterPanel: char.isActiveInMasterPanel !== false,
     customConsumables: Array.isArray(char.customConsumables) ? char.customConsumables : [],
     restTraitsState: typeof char.restTraitsState === 'object' && char.restTraitsState !== null ? char.restTraitsState : {},
-    createdAt: char.createdAt || new Date().toISOString(),
-    updatedAt: new Date().toISOString()
+    createdAt: resolveTimestamp(char.createdAt, char.updatedAt) || new Date().toISOString(),
+    updatedAt: touchUpdatedAt
+      ? new Date().toISOString()
+      : (resolveTimestamp(char.updatedAt, char.createdAt) || '1970-01-01T00:00:00.000Z')
   };
 }
 
 /**
  * Sanitiza un objeto de campaña.
  * @param {Object} camp 
+ * @param {Object} [options] Opciones de sanitización ({ touchUpdatedAt: boolean })
  * @returns {Object} Campaña válida
  */
-export function sanitizeCampaign(camp) {
+export function sanitizeCampaign(camp, options = {}) {
   if (!camp || typeof camp !== 'object') {
     camp = {};
   }
+  const opts = (options && typeof options === 'object') ? options : {};
+  const touchUpdatedAt = Boolean(opts.touchUpdatedAt);
   camp = deepRepairMojibake(camp);
+  const campCreatedAt = resolveTimestamp(camp.createdAt, camp.updatedAt) || new Date().toISOString();
+  const campUpdatedAt = touchUpdatedAt
+    ? new Date().toISOString()
+    : (resolveTimestamp(camp.updatedAt, camp.createdAt) || '1970-01-01T00:00:00.000Z');
   const sanitizedMilestones = Array.isArray(camp.milestones)
     ? camp.milestones
         .filter(m => m && typeof m === 'object')
-        .map(m => ({
-          id: m.id || `ms_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          title: String(m.title || '').trim() || 'Hito de campaña',
-          description: String(m.description || '').trim(),
-          sessionOrDate: String(m.sessionOrDate || '').trim(),
-          createdAt: m.createdAt || new Date().toISOString()
-        }))
+        .map(m => {
+          const msCreated = resolveTimestamp(m.createdAt, m.updatedAt) || campCreatedAt;
+          const msUpdated = resolveTimestamp(m.updatedAt, m.createdAt) || campUpdatedAt;
+          return {
+            id: m.id || `ms_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            title: String(m.title || '').trim() || 'Hito de campaña',
+            description: String(m.description || '').trim(),
+            sessionOrDate: String(m.sessionOrDate || '').trim(),
+            createdAt: msCreated,
+            updatedAt: msUpdated
+          };
+        })
     : [];
 
   return {
@@ -282,20 +317,23 @@ export function sanitizeCampaign(camp) {
     gameMaster: camp.gameMaster || 'Dungeon Master',
     milestones: sanitizedMilestones,
     nextSessionNotes: typeof camp.nextSessionNotes === 'string' ? camp.nextSessionNotes : '',
-    createdAt: camp.createdAt || new Date().toISOString(),
-    updatedAt: new Date().toISOString()
+    createdAt: campCreatedAt,
+    updatedAt: campUpdatedAt
   };
 }
 
 /**
  * Sanitiza un objeto de Baluarte (Bastion DMG 2024).
  * @param {Object} bastion
+ * @param {Object} [options] Opciones de sanitización ({ touchUpdatedAt: boolean })
  * @returns {Object} Baluarte válido
  */
-export function sanitizeBastion(bastion) {
+export function sanitizeBastion(bastion, options = {}) {
   if (!bastion || typeof bastion !== 'object') {
     bastion = {};
   }
+  const opts = (options && typeof options === 'object') ? options : {};
+  const touchUpdatedAt = Boolean(opts.touchUpdatedAt);
   bastion = deepRepairMojibake(bastion);
 
   const ownerCharacterIds = Array.isArray(bastion.ownerCharacterIds)
@@ -370,8 +408,10 @@ export function sanitizeBastion(bastion) {
     staff,
     blueprints,
     eventsLog,
-    createdAt: bastion.createdAt || new Date().toISOString(),
-    updatedAt: new Date().toISOString()
+    createdAt: resolveTimestamp(bastion.createdAt, bastion.updatedAt) || new Date().toISOString(),
+    updatedAt: touchUpdatedAt
+      ? new Date().toISOString()
+      : (resolveTimestamp(bastion.updatedAt, bastion.createdAt) || '1970-01-01T00:00:00.000Z')
   };
 }
 
@@ -413,19 +453,19 @@ export function parseAndValidateBackup(jsonText) {
     if (Array.isArray(data)) {
       // Podría ser un array de personajes o campañas directamente
       if (data.length > 0 && data[0].classId) {
-        characters = data.map(sanitizeCharacter);
+        characters = data.map(c => sanitizeCharacter(c));
       } else if (data.length > 0 && data[0].gameMaster !== undefined) {
-        campaigns = data.map(sanitizeCampaign);
+        campaigns = data.map(c => sanitizeCampaign(c));
       }
     } else if (typeof data === 'object' && data !== null) {
       if (Array.isArray(data.campaigns)) {
-        campaigns = data.campaigns.map(sanitizeCampaign);
+        campaigns = data.campaigns.map(c => sanitizeCampaign(c));
       }
       if (Array.isArray(data.characters)) {
-        characters = data.characters.map(sanitizeCharacter);
+        characters = data.characters.map(c => sanitizeCharacter(c));
       }
       if (Array.isArray(data.bastions)) {
-        bastions = data.bastions.map(sanitizeBastion);
+        bastions = data.bastions.map(b => sanitizeBastion(b));
       }
     }
 

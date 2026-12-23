@@ -397,3 +397,163 @@ export function showCampaignFormModal(options = {}) {
   });
 }
 
+
+// ==========================================
+// 5. MODAL DE MEZCLADO Y SINCRONIZACIÓN DE REPOSITORIO
+// ==========================================
+
+/**
+ * Muestra el modal compacto de selección de estrategia de mezclado al sincronizar
+ * con un repositorio de ficheros (Disco Local o Google Drive).
+ *
+ * @param {{ repoLabel: string, diff: Object }} options
+ * @returns {Promise<'merge_newest'|'web_to_repo'|'repo_to_web'|null>}
+ */
+export function showSyncMergeModal({ repoLabel = 'el repositorio', diff = null } = {}) {
+  return new Promise((resolve) => {
+    let dialog = document.getElementById('rpg-dynamic-sync-merge-dialog');
+    if (!dialog) {
+      dialog = document.createElement('dialog');
+      dialog.id = 'rpg-dynamic-sync-merge-dialog';
+      dialog.className = 'rpg-dialog p-0';
+      dialog.style.maxWidth = '580px';
+      dialog.style.width = '95%';
+      dialog.style.maxHeight = '92vh';
+      dialog.style.overflowY = 'auto';
+      document.body.appendChild(dialog);
+    }
+
+    const camps = diff?.campaigns || { webCount: 0, repoCount: 0, onlyInWeb: 0, onlyInRepo: 0, newerInWeb: 0, newerInRepo: 0, conflictTie: 0 };
+    const chars = diff?.characters || { webCount: 0, repoCount: 0, onlyInWeb: 0, onlyInRepo: 0, newerInWeb: 0, newerInRepo: 0, conflictTie: 0 };
+    const bastions = diff?.bastions || { webCount: 0, repoCount: 0, onlyInWeb: 0, onlyInRepo: 0, newerInWeb: 0, newerInRepo: 0, conflictTie: 0 };
+
+    const badges = [];
+    if (chars.newerInWeb > 0) badges.push(`<span class="badge bg-info text-dark">${chars.newerInWeb} PJ${chars.newerInWeb === 1 ? '' : 's'} más nuevo${chars.newerInWeb === 1 ? '' : 's'} en Web</span>`);
+    if (chars.newerInRepo > 0) badges.push(`<span class="badge bg-warning text-dark">${chars.newerInRepo} PJ${chars.newerInRepo === 1 ? '' : 's'} más nuevo${chars.newerInRepo === 1 ? '' : 's'} en Repo</span>`);
+    if (chars.onlyInWeb > 0) badges.push(`<span class="badge bg-success">${chars.onlyInWeb} PJ${chars.onlyInWeb === 1 ? '' : 's'} solo en Web</span>`);
+    if (chars.onlyInRepo > 0) badges.push(`<span class="badge bg-primary">${chars.onlyInRepo} PJ${chars.onlyInRepo === 1 ? '' : 's'} solo en Repo</span>`);
+    if (chars.conflictTie > 0) badges.push(`<span class="badge bg-secondary">${chars.conflictTie} PJ${chars.conflictTie === 1 ? '' : 's'} con misma fecha</span>`);
+
+    const campChanges = camps.newerInWeb + camps.newerInRepo + camps.onlyInWeb + camps.onlyInRepo + camps.conflictTie;
+    if (campChanges > 0) {
+      badges.push(`<span class="badge bg-dark border border-warning text-warning">${campChanges} campaña${campChanges === 1 ? '' : 's'} con cambios (solo metadatos)</span>`);
+    }
+    const bastionChanges = bastions.newerInWeb + bastions.newerInRepo + bastions.onlyInWeb + bastions.onlyInRepo + bastions.conflictTie;
+    if (bastionChanges > 0) {
+      badges.push(`<span class="badge bg-dark border border-info text-info">${bastionChanges} baluarte${bastionChanges === 1 ? '' : 's'} con cambios</span>`);
+    }
+    if (diff?.btrsChanged) {
+      badges.push(`<span class="badge bg-dark border border-secondary text-light">Historial BTRS distinto</span>`);
+    }
+
+    dialog.innerHTML = `
+      <div class="rpg-card border-0">
+        <div class="rpg-card-header d-flex justify-content-between align-items-center border-bottom border-warning py-2 px-3">
+          <div>
+            <h5 class="m-0 text-warning d-flex align-items-center gap-2 fs-6">
+              <i data-lucide="git-merge" style="width: 18px; height: 18px;"></i>
+              <span>Sincronizar y Mezclar Datos</span>
+            </h5>
+            <div class="text-secondary" style="font-size: 0.72rem;">Origen/destino: ${escapeHtml(repoLabel)}</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 btn-sync-cancel">&times;</button>
+        </div>
+
+        <div class="p-3 text-light d-flex flex-column gap-2">
+          <!-- Resumen comparativo compacto -->
+          <div class="p-2 rounded bg-black bg-opacity-40 border border-secondary">
+            <div class="row g-2 text-center small mb-1">
+              <div class="col-6 border-end border-secondary border-opacity-50">
+                <div class="fw-bold text-info" style="font-size: 0.74rem;">🌐 Web actual</div>
+                <div style="font-size: 0.76rem;">
+                  <strong>${camps.webCount}</strong> camp. &bull; <strong>${chars.webCount}</strong> PJs &bull; <strong>${bastions.webCount}</strong> bal.
+                </div>
+              </div>
+              <div class="col-6">
+                <div class="fw-bold text-warning" style="font-size: 0.74rem;">📁 Repositorio</div>
+                <div style="font-size: 0.76rem;">
+                  <strong>${camps.repoCount}</strong> camp. &bull; <strong>${chars.repoCount}</strong> PJs &bull; <strong>${bastions.repoCount}</strong> bal.
+                </div>
+              </div>
+            </div>
+            ${badges.length > 0 ? `
+              <div class="d-flex flex-wrap justify-content-center gap-1 pt-2 mt-1 border-top border-secondary border-opacity-25">
+                ${badges.join('')}
+              </div>
+            ` : ''}
+          </div>
+
+          <div class="small text-secondary px-1" style="font-size: 0.73rem; line-height: 1.35;">
+            ℹ️ Al actualizar una campaña, <strong class="text-light">solo se modifican sus datos propios</strong> (Nombre, DM, descripción, notas e hitos); cada PJ y Baluarte se compara individualmente por su última fecha de actualización.
+          </div>
+
+          <!-- 3 Opciones de Mezclado -->
+          <div class="d-flex flex-column gap-2 mt-1">
+            <button type="button" class="btn text-start p-2 rounded border border-warning bg-warning bg-opacity-10 btn-sync-mode" data-mode="merge_newest">
+              <div class="d-flex flex-wrap justify-content-between align-items-center gap-1">
+                <span class="fw-bold text-warning small d-flex align-items-center gap-1">
+                  <i data-lucide="sparkles" style="width: 15px; height: 15px;"></i>
+                  3. Mantener los datos más nuevos de cada elemento
+                </span>
+                <span class="badge bg-warning text-dark" style="font-size: 0.65rem;">Recomendado</span>
+              </div>
+              <div class="text-light mt-1" style="font-size: 0.74rem; line-height: 1.3;">
+                Conserva la versión más reciente de cada PJ, baluarte y metadatos de campaña (y mantiene los exclusivos de ambos lados), actualizando Web y Repositorio.
+              </div>
+            </button>
+
+            <button type="button" class="btn text-start p-2 rounded border border-secondary bg-dark btn-sync-mode" data-mode="web_to_repo">
+              <div class="fw-bold text-info small d-flex align-items-center gap-1">
+                <i data-lucide="upload-cloud" style="width: 15px; height: 15px;"></i>
+                1. Volcar datos Web &rarr; Repositorio
+              </div>
+              <div class="text-secondary mt-1" style="font-size: 0.74rem; line-height: 1.3;">
+                Sobrescribe todos los ficheros del repositorio con los datos actuales que tienes en la web (elimina del repo los PJs borrados en la web).
+              </div>
+            </button>
+
+            <button type="button" class="btn text-start p-2 rounded border border-secondary bg-dark btn-sync-mode" data-mode="repo_to_web">
+              <div class="fw-bold text-light small d-flex align-items-center gap-1">
+                <i data-lucide="download-cloud" style="width: 15px; height: 15px;"></i>
+                2. Volcar datos Repositorio &rarr; Web
+              </div>
+              <div class="text-secondary mt-1" style="font-size: 0.74rem; line-height: 1.3;">
+                Sobrescribe los datos actuales de la web con el contenido guardado en el repositorio (conservando las fechas de actualización originales).
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <div class="py-2 px-3 bg-dark d-flex justify-content-end border-top border-secondary rounded-bottom">
+          <button type="button" class="btn btn-sm btn-outline-secondary btn-sync-cancel px-3">Cancelar</button>
+        </div>
+      </div>
+    `;
+
+    if (window.lucide) window.lucide.createIcons();
+
+    let resolved = false;
+    const cleanup = (result) => {
+      if (resolved) return;
+      resolved = true;
+      try { dialog.close(); } catch {}
+      resolve(result);
+    };
+
+    dialog.querySelectorAll('.btn-sync-mode').forEach((btn) => {
+      btn.addEventListener('click', () => cleanup(btn.dataset.mode || null), { once: true });
+    });
+
+    dialog.querySelectorAll('.btn-sync-cancel').forEach((btn) => {
+      btn.addEventListener('click', () => cleanup(null), { once: true });
+    });
+
+    dialog.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      cleanup(null);
+    }, { once: true });
+
+    dialog.showModal();
+    dialog.querySelector('.btn-sync-mode[data-mode="merge_newest"]')?.focus();
+  });
+}

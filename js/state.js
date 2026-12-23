@@ -7,8 +7,9 @@
 import { STORAGE_KEYS, loadFromStorage, saveToStorage, sanitizeCharacter, sanitizeCampaign, sanitizeBastion } from './utils/storage.js';
 import { DEFAULT_CAMPAIGNS, DEFAULT_CHARACTERS } from './constants/seedData.js';
 import { calculateHitPoints, getConsumableTraitsForCharacter } from './constants/dnd55Rules.js';
-import { showToast, showConfirmModal } from './utils/uiFeedback.js';
+import { showToast, showConfirmModal, showSyncMergeModal } from './utils/uiFeedback.js';
 import { fileRepo } from './utils/fileRepository.js';
+import { analyzeSyncDiff, mergeRepositoryStates } from './utils/syncMerge.js';
 import { APP_VERSION } from './constants/version.js';
 
 export class EventEmitter {
@@ -128,7 +129,7 @@ class AppStore extends EventEmitter {
   }
 
   saveCampaign(campData) {
-    const sanitized = sanitizeCampaign(campData);
+    const sanitized = sanitizeCampaign(campData, { touchUpdatedAt: true });
     const index = this.campaigns.findIndex(c => c.id === sanitized.id);
     if (index >= 0) {
       this.campaigns[index] = sanitized;
@@ -202,7 +203,7 @@ class AppStore extends EventEmitter {
   }
 
   saveCharacter(charData) {
-    const sanitized = sanitizeCharacter(charData);
+    const sanitized = sanitizeCharacter(charData, { touchUpdatedAt: true });
 
     // Calcular PG iniciales si no los tiene
     if (sanitized.currentHp === null || sanitized.currentHp === undefined) {
@@ -260,7 +261,7 @@ class AppStore extends EventEmitter {
 
   saveBastion(bastionData) {
     if (!Array.isArray(this.bastions)) this.bastions = [];
-    const sanitized = sanitizeBastion(bastionData);
+    const sanitized = sanitizeBastion(bastionData, { touchUpdatedAt: true });
     const idx = this.bastions.findIndex(b => b.id === sanitized.id);
     if (idx >= 0) {
       this.bastions[idx] = sanitized;
@@ -743,19 +744,28 @@ class AppStore extends EventEmitter {
 
   importState(parsedData) {
     if (Array.isArray(parsedData.campaigns) && parsedData.campaigns.length > 0) {
-      this.campaigns = parsedData.campaigns.map(sanitizeCampaign);
+      this.campaigns = parsedData.campaigns.map(c => sanitizeCampaign(c, { touchUpdatedAt: false }));
       saveToStorage(STORAGE_KEYS.CAMPAIGNS, this.campaigns);
     }
     if (Array.isArray(parsedData.characters) && parsedData.characters.length > 0) {
-      this.characters = parsedData.characters.map(sanitizeCharacter);
+      this.characters = parsedData.characters.map(c => sanitizeCharacter(c, { touchUpdatedAt: false }));
       saveToStorage(STORAGE_KEYS.CHARACTERS, this.characters);
     }
     if (Array.isArray(parsedData.bastions)) {
-      this.bastions = parsedData.bastions.map(sanitizeBastion);
+      this.bastions = parsedData.bastions.map(b => sanitizeBastion(b, { touchUpdatedAt: false }));
       saveToStorage(STORAGE_KEYS.BASTIONS, this.bastions);
     }
-    this.selectedCampaignId = this.campaigns[0]?.id || '';
-    this.selectedCharacterId = this.characters[0]?.id || '';
+    if (Array.isArray(parsedData.btrsHistory)) {
+      this.btrsHistory = parsedData.btrsHistory;
+      saveToStorage(STORAGE_KEYS.BTRS_HISTORY, this.btrsHistory);
+    }
+    if (!this.campaigns.some(c => c.id === this.selectedCampaignId)) {
+      this.selectedCampaignId = this.campaigns[0]?.id || '';
+    }
+    const partyChars = this.getCharactersByCampaign(this.selectedCampaignId);
+    if (!partyChars.some(c => c.id === this.selectedCharacterId)) {
+      this.selectedCharacterId = partyChars[0]?.id || this.characters[0]?.id || '';
+    }
 
     saveToStorage(STORAGE_KEYS.SELECTED_CAMPAIGN, this.selectedCampaignId);
     saveToStorage(STORAGE_KEYS.SELECTED_CHARACTER, this.selectedCharacterId);
@@ -763,6 +773,34 @@ class AppStore extends EventEmitter {
     this.emit('campaigns:updated', this.campaigns);
     this.emit('characters:updated', this.characters);
     this.emit('bastions:updated', this.bastions || []);
+    this.emit('campaign:selected', this.selectedCampaignId);
+    this.emit('character:selected', this.getSelectedCharacter());
+  }
+
+  applyMergedStateToWeb(mergedState) {
+    this.campaigns = (mergedState.campaigns || []).map(c => sanitizeCampaign(c, { touchUpdatedAt: false }));
+    this.characters = (mergedState.characters || []).map(c => sanitizeCharacter(c, { touchUpdatedAt: false }));
+    this.bastions = (mergedState.bastions || []).map(b => sanitizeBastion(b, { touchUpdatedAt: false }));
+    this.btrsHistory = Array.isArray(mergedState.btrsHistory) ? mergedState.btrsHistory : [];
+
+    saveToStorage(STORAGE_KEYS.CAMPAIGNS, this.campaigns);
+    saveToStorage(STORAGE_KEYS.CHARACTERS, this.characters);
+    saveToStorage(STORAGE_KEYS.BASTIONS, this.bastions);
+    saveToStorage(STORAGE_KEYS.BTRS_HISTORY, this.btrsHistory);
+
+    if (!this.campaigns.some(c => c.id === this.selectedCampaignId)) {
+      this.selectedCampaignId = this.campaigns[0]?.id || '';
+    }
+    const partyChars = this.getCharactersByCampaign(this.selectedCampaignId);
+    if (!partyChars.some(c => c.id === this.selectedCharacterId)) {
+      this.selectedCharacterId = partyChars[0]?.id || this.characters[0]?.id || '';
+    }
+    saveToStorage(STORAGE_KEYS.SELECTED_CAMPAIGN, this.selectedCampaignId);
+    saveToStorage(STORAGE_KEYS.SELECTED_CHARACTER, this.selectedCharacterId);
+
+    this.emit('campaigns:updated', this.campaigns);
+    this.emit('characters:updated', this.characters);
+    this.emit('bastions:updated', this.bastions);
     this.emit('campaign:selected', this.selectedCampaignId);
     this.emit('character:selected', this.getSelectedCharacter());
   }
@@ -792,6 +830,83 @@ class AppStore extends EventEmitter {
   // ==========================================
 
   /**
+   * Analiza diferencias entre Web y Repositorio y aplica la estrategia de mezclado elegida por el usuario.
+   */
+  async resolveAndApplyRepositorySync(repoData, repoLabel, { quietWhenIdentical = false } = {}) {
+    const diff = analyzeSyncDiff(this.exportState(), repoData);
+
+    // Repositorio vacío: volcar el estado web actual directamente
+    if (diff.isRepoEmpty) {
+      fileRepo.setBusy(true, `Guardando tus personajes y campañas en ${repoLabel}...`);
+      const ok = await fileRepo.exportAllToFolder(this.exportState(), { pruneRemovedCharacters: false });
+      if (ok) {
+        showToast(`Repositorio ${repoLabel} inicializado con tus datos actuales.`, 'success', 'Repositorio Sincronizado');
+      } else {
+        showToast(`No se pudo inicializar ${repoLabel}.`, 'error', 'Error');
+      }
+      return { synced: ok, mode: 'web_to_repo', autoEmpty: true };
+    }
+
+    // Sin diferencias: ya están ambos lados idénticos
+    if (!diff.hasDifferences) {
+      if (!quietWhenIdentical) {
+        showToast(`Los datos de la web y de ${repoLabel} ya están completamente sincronizados (sin diferencias).`, 'info', 'Sincronizado');
+      }
+      return { synced: true, mode: 'none', identical: true };
+    }
+
+    // Hay diferencias: desbloquear UI para permitir elegir en el modal de 3 opciones
+    fileRepo.setBusy(false);
+    const chosenMode = await showSyncMergeModal({ repoLabel, diff });
+    if (!chosenMode) {
+      showToast('Sincronización cancelada. No se ha modificado ningún dato.', 'info', 'Repositorio');
+      return { synced: false, cancelled: true };
+    }
+
+    const result = mergeRepositoryStates(this.exportState(), repoData, chosenMode);
+    if (chosenMode === 'web_to_repo') {
+      fileRepo.setBusy(true, `Volcando datos web y sobrescribiendo ${repoLabel}...`);
+    } else if (chosenMode === 'repo_to_web') {
+      fileRepo.setBusy(true, `Volcando datos de ${repoLabel} en la web...`);
+    } else {
+      fileRepo.setBusy(true, `Mezclando los datos más recientes con ${repoLabel}...`);
+    }
+
+    if (result.applyToWeb) {
+      this.applyMergedStateToWeb(result.mergedState);
+    }
+
+    let writeOk = true;
+    if (result.writeToRepo) {
+      if (chosenMode === 'web_to_repo') {
+        writeOk = await fileRepo.exportAllToFolder(this.exportState(), { pruneRemovedCharacters: true });
+      } else {
+        writeOk = await fileRepo.writeMergedChangesToFolder(this.exportState(), result.writePlan);
+      }
+    }
+
+    if (!writeOk) {
+      showToast('Error al escribir los cambios en el repositorio.', 'error', 'Error de Sincronización');
+      return { synced: false, mode: chosenMode, error: 'write_failed' };
+    }
+
+    const st = result.stats;
+    if (chosenMode === 'web_to_repo') {
+      showToast(`Datos web volcados en ${repoLabel} (${st.charsFromWeb} PJs, ${st.campaignsFromWeb} campañas, ${st.bastionsFromWeb} baluartes).`, 'success', 'Repositorio Actualizado');
+    } else if (chosenMode === 'repo_to_web') {
+      showToast(`Datos de ${repoLabel} volcados en la web (${st.charsFromRepo} PJs, ${st.campaignsFromRepo} campañas, ${st.bastionsFromRepo} baluartes).`, 'success', 'Web Actualizada');
+    } else {
+      showToast(
+        `Mezcla completada: PJs (${st.charsFromWeb} Web / ${st.charsFromRepo} Repo), Campañas (${st.campaignsFromWeb} Web / ${st.campaignsFromRepo} Repo), Baluartes (${st.bastionsFromWeb} Web / ${st.bastionsFromRepo} Repo).`,
+        'success',
+        'Datos Mezclados'
+      );
+    }
+
+    return { synced: true, mode: chosenMode, stats: st };
+  }
+
+  /**
    * Inicializa la conexión automática con el repositorio de archivos guardado previamente en IndexedDB.
    */
   async initRepository() {
@@ -799,11 +914,11 @@ class AppStore extends EventEmitter {
     try {
       const connected = await fileRepo.initAutoConnect(false);
       if (connected) {
-        fileRepo.setBusy(true, `Sincronizando y descargando datos desde "${fileRepo.folderName}"...`);
+        const repoLabel = `la carpeta "${fileRepo.folderName}"`;
+        fileRepo.setBusy(true, `Comprobando cambios en ${repoLabel}...`);
         const repoData = await fileRepo.loadAllFromFolder();
-        if (repoData.success && ((repoData.characters && repoData.characters.length > 0) || (repoData.campaigns && repoData.campaigns.length > 0))) {
-          this.importState(repoData);
-          showToast(`Sincronizado con la carpeta "${fileRepo.folderName}".`, 'success', 'Repositorio');
+        if (repoData.success) {
+          await this.resolveAndApplyRepositorySync(repoData, repoLabel, { quietWhenIdentical: true });
         }
       }
     } catch (err) {
@@ -828,18 +943,6 @@ class AppStore extends EventEmitter {
       return res;
     }
 
-    const confirmed = await showConfirmModal({
-      title: 'Vincular y Sincronizar Carpeta Local',
-      message: 'Al sincronizar con la carpeta local, si ésta ya contiene archivos guardados se sobrescribirán las campañas y personajes actuales que tienes en la aplicación. Si la carpeta está vacía, se guardarán en ella tus datos actuales. ¿Deseas continuar?',
-      confirmText: 'Seleccionar Carpeta y Sincronizar',
-      cancelText: 'Cancelar',
-      danger: false,
-      icon: 'folder-sync'
-    });
-    if (!confirmed) {
-      return { success: false, cancelled: true };
-    }
-
     fileRepo.setBusy(true, 'Seleccionando y vinculando carpeta local...');
     try {
       const res = await fileRepo.connectFolder();
@@ -850,17 +953,13 @@ class AppStore extends EventEmitter {
         return res;
       }
 
-      // Comprobar si la carpeta ya contiene datos
-      fileRepo.setBusy(true, `Descargando y comprobando archivos de "${res.folderName}"...`);
+      const repoLabel = `la carpeta "${res.folderName}"`;
+      fileRepo.setBusy(true, `Comprobando archivos en ${repoLabel}...`);
       const existing = await fileRepo.loadAllFromFolder();
-      if (existing.success && ((existing.characters && existing.characters.length > 0) || (existing.campaigns && existing.campaigns.length > 0))) {
-        this.importState(existing);
-        showToast(`Carpeta "${res.folderName}" vinculada. Se han cargado ${existing.characters?.length || 0} personajes.`, 'success', 'Repositorio Conectado');
+      if (existing.success) {
+        await this.resolveAndApplyRepositorySync(existing, repoLabel);
       } else {
-        // Carpeta nueva/vacía: volcar el estado actual completo
-        fileRepo.setBusy(true, `Guardando tus personajes y campañas en "${res.folderName}"...`);
-        await fileRepo.exportAllToFolder(this.exportState());
-        showToast(`Carpeta "${res.folderName}" vinculada. Todos los datos se han guardado en sus ficheros.`, 'success', 'Repositorio Conectado');
+        showToast(existing.error || 'Error al leer la carpeta seleccionada.', 'error', 'Error de Carpeta');
       }
 
       return res;
@@ -893,20 +992,6 @@ class AppStore extends EventEmitter {
       const error = err.message || 'No se pudo cargar el cliente de Google Identity.';
       showToast(error, 'error', 'Google Drive');
       return { success: false, error };
-    } finally {
-      fileRepo.setBusy(false);
-    }
-
-    const confirmed = await showConfirmModal({
-      title: 'Conectar y Sincronizar con Google Drive',
-      message: 'Al sincronizar con Google Drive, si el repositorio en la nube ("DnD Master Hub") ya contiene datos se sobrescribirán las campañas y personajes actuales que tienes en la aplicación. Si está vacío, se subirán tus datos actuales. ¿Deseas continuar?',
-      confirmText: 'Conectar y Sincronizar',
-      cancelText: 'Cancelar',
-      danger: false,
-      icon: 'cloud'
-    });
-    if (!confirmed) {
-      return { success: false, cancelled: true };
     }
 
     fileRepo.setBusy(true, 'Conectando con Google Drive...');
@@ -919,15 +1004,36 @@ class AppStore extends EventEmitter {
 
       fileRepo.setBusy(true, 'Descargando campañas y personajes desde Google Drive...');
       const existing = await fileRepo.loadAllFromFolder();
-      if (existing.success && ((existing.characters && existing.characters.length > 0) || (existing.campaigns && existing.campaigns.length > 0))) {
-        this.importState(existing);
-        showToast(`Google Drive vinculado. Se han cargado ${existing.characters?.length || 0} personajes.`, 'success', 'Google Drive');
+      if (existing.success) {
+        await this.resolveAndApplyRepositorySync(existing, 'Google Drive');
       } else {
-        fileRepo.setBusy(true, 'Subiendo campañas y personajes a Google Drive...');
-        await fileRepo.exportAllToFolder(this.exportState());
-        showToast('Google Drive vinculado. Tus personajes se han subido a la carpeta "DnD Master Hub".', 'success', 'Google Drive');
+        showToast(existing.error || 'Error al leer los datos de Google Drive.', 'error', 'Google Drive');
       }
       return res;
+    } finally {
+      fileRepo.setBusy(false);
+    }
+  }
+
+  /**
+   * Sincroniza y permite elegir entre las 3 estrategias de mezclado con el repositorio conectado.
+   */
+  async syncWithFileRepository() {
+    if (fileRepo.isBusy) return false;
+    if (!fileRepo.isConnected) {
+      showToast('No hay ninguna carpeta o repositorio vinculado.', 'warning', 'Repositorio');
+      return false;
+    }
+    const repoLabel = fileRepo.repoType === 'gdrive' ? 'Google Drive' : `la carpeta "${fileRepo.folderName}"`;
+    fileRepo.setBusy(true, `Analizando diferencias con ${repoLabel}...`);
+    try {
+      const repoData = await fileRepo.loadAllFromFolder();
+      if (!repoData.success) {
+        showToast(repoData.error || 'Error leyendo los ficheros del repositorio.', 'error', 'Error');
+        return false;
+      }
+      const res = await this.resolveAndApplyRepositorySync(repoData, repoLabel);
+      return Boolean(res?.synced);
     } finally {
       fileRepo.setBusy(false);
     }
@@ -954,7 +1060,7 @@ class AppStore extends EventEmitter {
     const repoLabel = fileRepo.repoType === 'gdrive' ? 'Google Drive' : `la carpeta "${fileRepo.folderName}"`;
     fileRepo.setBusy(true, `Guardando y sobrescribiendo todos los datos en ${repoLabel}...`);
     try {
-      const success = await fileRepo.exportAllToFolder(this.exportState());
+      const success = await fileRepo.exportAllToFolder(this.exportState(), { pruneRemovedCharacters: true });
       if (success) {
         showToast('Todos los personajes y campañas se han guardado en los ficheros del repositorio.', 'success', 'Repositorio Actualizado');
       } else {
@@ -980,7 +1086,7 @@ class AppStore extends EventEmitter {
     try {
       const res = await fileRepo.loadAllFromFolder();
       if (res.success) {
-        this.importState(res);
+        this.applyMergedStateToWeb(res);
         showToast(`Datos recargados desde el repositorio (${res.characters?.length || 0} PJs).`, 'success', 'Repositorio');
         return true;
       } else {

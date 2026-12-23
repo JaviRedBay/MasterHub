@@ -557,3 +557,140 @@ export function showSyncMergeModal({ repoLabel = 'el repositorio', diff = null }
     dialog.querySelector('.btn-sync-mode[data-mode="merge_newest"]')?.focus();
   });
 }
+
+// ==========================================
+// 6. MODAL DE IMPORTACIÓN DE UN ÚNICO PJ (JSON)
+// ==========================================
+
+/**
+ * Diálogo modal compacto para importar un personaje desde JSON y elegir la campaña
+ * destino (y qué hacer si ya existe un personaje con el mismo ID).
+ *
+ * @param {{
+ *   character: Object,
+ *   summaryText?: string,
+ *   campaigns?: Array,
+ *   defaultCampaignId?: string,
+ *   existingCharacter?: Object|null,
+ *   existingCampaignName?: string
+ * }} options
+ * @returns {Promise<{ campaignId: string, duplicateAction: 'copy'|'overwrite' } | null>}
+ */
+export function showImportCharacterModal(options = {}) {
+  const {
+    character = {},
+    summaryText = '',
+    campaigns = [],
+    defaultCampaignId = '',
+    existingCharacter = null,
+    existingCampaignName = ''
+  } = options;
+
+  const sortedCampaigns = [...campaigns].sort((a, b) =>
+    String(a.name || '').localeCompare(String(b.name || ''), 'es')
+  );
+  const selectedId = sortedCampaigns.some(c => c.id === defaultCampaignId)
+    ? defaultCampaignId
+    : (sortedCampaigns[0]?.id || '');
+
+  return new Promise((resolve) => {
+    let dialog = document.getElementById('rpg-dynamic-import-char-dialog');
+    if (!dialog) {
+      dialog = document.createElement('dialog');
+      dialog.id = 'rpg-dynamic-import-char-dialog';
+      dialog.className = 'rpg-dialog p-0';
+      dialog.style.maxWidth = '480px';
+      dialog.style.width = '95%';
+      dialog.style.maxHeight = '92vh';
+      dialog.style.overflowY = 'auto';
+      document.body.appendChild(dialog);
+    }
+
+    dialog.innerHTML = `
+      <div class="rpg-card border-0">
+        <div class="rpg-card-header d-flex justify-content-between align-items-center border-bottom border-warning py-2 px-3">
+          <h5 class="m-0 text-warning d-flex align-items-center gap-2 fs-6">
+            <i data-lucide="user-plus" style="width: 18px; height: 18px;"></i>
+            <span>Importar Personaje (JSON)</span>
+          </h5>
+          <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 btn-import-char-cancel">&times;</button>
+        </div>
+        <form id="form-import-char-dialog" class="p-3 d-flex flex-column gap-3">
+          <div class="p-2 rounded bg-black bg-opacity-40 border border-secondary">
+            <div class="d-flex justify-content-between align-items-start gap-2">
+              <strong class="text-warning small">${escapeHtml(character.name || 'Sin nombre')}</strong>
+              <span class="badge bg-secondary" style="font-size: 0.7rem;">Nv ${escapeHtml(String(character.level || 1))}</span>
+            </div>
+            ${summaryText ? `<div class="text-light mt-1" style="font-size: 0.76rem;">${escapeHtml(summaryText)}</div>` : ''}
+            <div class="text-secondary mt-1" style="font-size: 0.72rem;">Jugador: ${escapeHtml(character.playerName || 'Anónimo')}</div>
+          </div>
+
+          <div>
+            <label for="select-import-char-campaign" class="form-label small text-secondary mb-1">Campaña destino</label>
+            <select id="select-import-char-campaign" class="form-select form-select-sm bg-dark text-light border-secondary" required>
+              ${sortedCampaigns.map(c => `
+                <option value="${escapeHtml(c.id)}" ${c.id === selectedId ? 'selected' : ''}>
+                  ${escapeHtml(c.name || 'Sin nombre')}
+                </option>
+              `).join('')}
+            </select>
+          </div>
+
+          ${existingCharacter ? `
+            <div class="p-2 rounded border border-warning bg-warning bg-opacity-10">
+              <div class="small text-warning fw-bold mb-1" style="font-size: 0.76rem;">
+                ⚠️ Ya existe un personaje con el mismo ID
+              </div>
+              <div class="d-flex flex-column gap-1" style="font-size: 0.76rem;">
+                <label class="form-check m-0 d-flex align-items-start gap-2">
+                  <input class="form-check-input mt-1 flex-shrink-0" type="radio" name="import-char-dup-action" value="copy" checked>
+                  <span class="text-light">Importar como copia nueva (nuevo ID)</span>
+                </label>
+                <label class="form-check m-0 d-flex align-items-start gap-2">
+                  <input class="form-check-input mt-1 flex-shrink-0" type="radio" name="import-char-dup-action" value="overwrite">
+                  <span class="text-light">Sobrescribir existente (${escapeHtml(existingCharacter.name || '')}${existingCampaignName ? ` en ${escapeHtml(existingCampaignName)}` : ''})</span>
+                </label>
+              </div>
+            </div>
+          ` : ''}
+
+          <div class="d-flex justify-content-end gap-2 border-top border-secondary pt-2">
+            <button type="button" class="btn btn-sm btn-outline-secondary btn-import-char-cancel">Cancelar</button>
+            <button type="submit" class="btn btn-sm btn-warning text-dark fw-bold">Importar PJ</button>
+          </div>
+        </form>
+      </div>
+    `;
+
+    if (window.lucide) window.lucide.createIcons();
+
+    let resolved = false;
+    const cleanup = (val) => {
+      if (resolved) return;
+      resolved = true;
+      try { dialog.close(); } catch {}
+      resolve(val);
+    };
+
+    dialog.querySelectorAll('.btn-import-char-cancel').forEach(btn => {
+      btn.addEventListener('click', () => cleanup(null), { once: true });
+    });
+
+    dialog.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      cleanup(null);
+    }, { once: true });
+
+    dialog.querySelector('#form-import-char-dialog')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const campaignId = dialog.querySelector('#select-import-char-campaign')?.value || '';
+      if (!campaignId) return;
+      const dupInput = dialog.querySelector('input[name="import-char-dup-action"]:checked');
+      const duplicateAction = dupInput?.value === 'overwrite' ? 'overwrite' : 'copy';
+      cleanup({ campaignId, duplicateAction });
+    }, { once: true });
+
+    dialog.showModal();
+    dialog.querySelector('#select-import-char-campaign')?.focus();
+  });
+}

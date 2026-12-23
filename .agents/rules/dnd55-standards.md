@@ -8,6 +8,9 @@ Reglas normativas para mantener la coherencia matemática, visual y de datos en 
 - **Dotes Generales (Nivel 4+)**: Otorgan un bonificador (+1) a una característica elegida de entre las permitidas por la dote.
 - **Concentración del Monje**: Usa siempre la terminología oficial "Concentración" o "Puntos de Concentración" (no "Ki" o "Foco").
 - **Herramientas de Clase y Trasfondo**: Las competencias en herramientas otorgadas por clase o trasfondo (`char.classTools`, herramientas fijas) están protegidas con candado `🔒` en la hoja interactiva y no se pueden eliminar manualmente.
+- **Invocaciones Sobrenaturales del Brujo (PHB 2024)**: Los Pactos (*Pacto de la Cadena*, *Pacto de la Hoja*, *Pacto del Tomo*) se gestionan como invocaciones elegibles desde nivel 1 en `warlockInvocations`.
+- **Iniciado en la Magia**: Permite elegir característica de lanzamiento, 2 trucos y 1 conjuro de nivel 1 sincronizados en `originFeatChoices`.
+- **Poda de Subclase por Nivel**: Al reducir el nivel de una clase por debajo de `subclassAvailableAtLevel`, su subclase asociada se elimina automáticamente.
 
 ## 2. Sistema Métrico Estricto
 - Distancias de movimiento, alcance de armas y conjuros: Siempre en **metros** (formateado con coma decimal: `1,5 m`, `9 m`, `18 m`, `36 m`).
@@ -22,8 +25,10 @@ Reglas normativas para mantener la coherencia matemática, visual y de datos en 
     - Columna 2 (Combate y Ataques): `66.67%` (holgura amplia para la tabla de ataques)
     - Columna 3 (Habilidades): `100%` en la fila inferior.
 - **Escritorio (> 1280px)**: 3 columnas lado a lado (`25%`, `41.67%`, `33.33%`).
+- **Selects en Orden Alfabético**: Todos los `<select>` de catálogo (clases, especies, trasfondos, campañas, conjuros, etc.) deben ordenarse alfabéticamente en español (`localeCompare(..., 'es')`).
 
 ## 4. Gestión de Estado y Temas Visuales
 - Todo cambio que deba guardarse en disco/localStorage debe ejecutarse a través de `store.saveCharacter(char)` o métodos reactivos de `store.js`.
+- Las funciones `sanitizeCharacter`, `sanitizeCampaign` y `sanitizeBastion` preservan `updatedAt` al cargar (`{ touchUpdatedAt: false }`) y solo actualizan la marca de tiempo al guardar cambios del usuario (`{ touchUpdatedAt: true }`). En `syncMerge.js`, los metadatos propios de campaña (`stripCampaignToOwnFields`) se comparan y mezclan por separado de PJs y Baluartes.
 - Utiliza siempre las variables temáticas `--rpg-*` para que la interfaz se adapte perfectamente a los 7 temas disponibles.
 

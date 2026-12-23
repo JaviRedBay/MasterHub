@@ -83,6 +83,7 @@ import {
 } from '../constants/dnd55Rules.js';
 import { escapeHtml, formatWeight, repairMojibake } from '../utils/formatters.js';
 import { downloadFilledDndPdf, createFilledDndPdfBlobUrl } from '../utils/pdfExport.js';
+import { exportCharacterToJsonFile } from '../utils/storage.js';
 import { showToast, showConfirmModal } from '../utils/uiFeedback.js';
 import { rollDie } from '../utils/dice.js';
 import { generateMasterPanelAvatarFromUrl, isSafeAvatarDataUrl, isSafeExternalImageUrl } from '../utils/imageValidator.js';
@@ -537,6 +538,9 @@ export class CharacterSheetModule {
           </button>
           <button id="btn-toggle-print-mode" class="btn btn-sm btn-outline-light d-flex align-items-center gap-1">
             <i data-lucide="printer"></i> Vista Imprimible A4
+          </button>
+          <button id="btn-export-char-json" class="btn btn-sm btn-outline-success d-flex align-items-center gap-1" title="Exportar este personaje únicamente en formato JSON">
+            <i data-lucide="download"></i> Exportar JSON
           </button>
           <button id="btn-edit-in-wizard" class="btn btn-sm btn-outline-warning d-flex align-items-center gap-1">
             <i data-lucide="edit"></i> Editar en Asistente
@@ -3785,6 +3789,14 @@ export class CharacterSheetModule {
         const wizardTabBtn = document.getElementById('tab-wizard-btn');
         if (wizardTabBtn) wizardTabBtn.click();
       }
+    });
+
+    // Exportar personaje únicamente en formato JSON
+    this.container.querySelector('#btn-export-char-json')?.addEventListener('click', () => {
+      const activeChar = store.getSelectedCharacter() || char;
+      if (!activeChar) return;
+      exportCharacterToJsonFile(activeChar);
+      showToast.success(`Personaje "${activeChar.name}" exportado en formato JSON.`);
     });
 
     // Reparar caracteres corruptos (tildes / eñes)

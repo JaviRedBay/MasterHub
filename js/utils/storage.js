@@ -482,3 +482,124 @@ export function parseAndValidateBackup(jsonText) {
     };
   }
 }
+
+/**
+ * Construye un nombre de archivo seguro para exportar un único personaje.
+ * @param {Object} character
+ * @returns {string}
+ */
+export function buildSingleCharacterFilename(character) {
+  const slug = String(character?.name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40) || 'personaje';
+  return `pj_${slug}_${new Date().toISOString().slice(0, 10)}.json`;
+}
+
+/**
+ * Construye el payload JSON de exportación de un único personaje.
+ * @param {Object} character
+ * @returns {Object}
+ */
+export function buildSingleCharacterExportPayload(character) {
+  return {
+    type: 'dnd55_character',
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    character: sanitizeCharacter(character, { touchUpdatedAt: false })
+  };
+}
+
+/**
+ * Exporta un único personaje como archivo JSON descargable.
+ * @param {Object} character
+ * @returns {{ filename: string, payload: Object }}
+ */
+export function exportCharacterToJsonFile(character) {
+  const payload = buildSingleCharacterExportPayload(character);
+  const filename = buildSingleCharacterFilename(character);
+  exportStateToJsonFile(payload, filename);
+  return { filename, payload };
+}
+
+/**
+ * Valida y extrae un único personaje desde un texto JSON.
+ * Acepta tanto el formato envuelto ({ type: 'dnd55_character', character })
+ * como un personaje suelto (p. ej. characters/*.json) o backups/arrays de 1 solo PJ.
+ * @param {string} jsonText
+ * @returns {{ success: boolean, character?: Object, hadOriginalId?: boolean, error?: string }}
+ */
+export function parseAndValidateSingleCharacter(jsonText) {
+  const looksLikeCharacter = (obj) => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+    const hasClassId = typeof obj.classId === 'string' && obj.classId.trim().length > 0;
+    const hasClasses = Array.isArray(obj.classes) && obj.classes.length > 0;
+    const isCampaignOnly = obj.gameMaster !== undefined && !hasClassId && !hasClasses;
+    const isBastionOnly = Array.isArray(obj.facilities) && !hasClassId && !hasClasses;
+    if (isCampaignOnly || isBastionOnly) return false;
+    const hasAbilities = obj.baseAbilityScores && typeof obj.baseAbilityScores === 'object';
+    const hasSpecies = typeof obj.speciesId === 'string' && obj.speciesId.trim().length > 0;
+    return hasClassId || hasClasses || hasAbilities || hasSpecies;
+  };
+
+  try {
+    let cleanText = typeof jsonText === 'string' ? jsonText : String(jsonText || '');
+    if (cleanText.charCodeAt(0) === 0xFEFF) {
+      cleanText = cleanText.slice(1);
+    }
+    cleanText = repairMojibake(cleanText);
+    const data = JSON.parse(cleanText.trim());
+
+    let rawChar = null;
+
+    if (Array.isArray(data)) {
+      if (data.length === 1 && looksLikeCharacter(data[0])) {
+        rawChar = data[0];
+      } else if (data.length > 1) {
+        return {
+          success: false,
+          error: 'El archivo contiene varios elementos. Selecciona el JSON de un único personaje.'
+        };
+      }
+    } else if (data && typeof data === 'object') {
+      if (data.character && looksLikeCharacter(data.character)) {
+        rawChar = data.character;
+      } else if (looksLikeCharacter(data)) {
+        rawChar = data;
+      } else if (Array.isArray(data.characters)) {
+        if (data.characters.length === 1 && looksLikeCharacter(data.characters[0])) {
+          rawChar = data.characters[0];
+        } else if (data.characters.length > 1) {
+          return {
+            success: false,
+            error: 'El archivo contiene varios personajes (copia de seguridad completa). Usa "Importar Datos (JSON)" en Configuración.'
+          };
+        }
+      }
+    }
+
+    if (!rawChar) {
+      return {
+        success: false,
+        error: 'El archivo JSON no corresponde a un personaje válido de D&D 5.5.'
+      };
+    }
+
+    const hadOriginalId = typeof rawChar.id === 'string' && rawChar.id.trim().length > 0;
+    const character = sanitizeCharacter(rawChar, { touchUpdatedAt: false });
+
+    return {
+      success: true,
+      character,
+      hadOriginalId
+    };
+  } catch (err) {
+    return {
+      success: false,
+      error: err.message || 'JSON inválido'
+    };
+  }
+}

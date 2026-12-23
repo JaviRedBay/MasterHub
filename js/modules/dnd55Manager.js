@@ -6,7 +6,8 @@
 import { store } from '../state.js';
 import { escapeHtml } from '../utils/formatters.js';
 import { getSpeciesName, getCharacterFullClassTitle } from '../constants/dnd55Rules.js';
-import { showToast, showConfirmModal, showCampaignFormModal } from '../utils/uiFeedback.js';
+import { showToast, showConfirmModal, showCampaignFormModal, showImportCharacterModal } from '../utils/uiFeedback.js';
+import { exportCharacterToJsonFile, parseAndValidateSingleCharacter } from '../utils/storage.js';
 
 export class Dnd55ManagerModule {
   constructor(containerId = 'campaigns-container') {
@@ -84,11 +85,17 @@ export class Dnd55ManagerModule {
             ` : ''}
 
             <!-- Roster de Personajes de esta Campaña -->
-            <div class="d-flex justify-content-between align-items-center mb-3">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
               <h5 class="m-0 text-light small fw-bold">HÉROES Y PERSONAJES DE LA MESA (${characters.length})</h5>
-              <button id="btn-create-character-for-camp" class="btn btn-sm btn-rpg-primary">
-                + Crear Personaje
-              </button>
+              <div class="d-flex flex-wrap gap-2">
+                <button id="btn-import-character-for-camp" type="button" class="btn btn-sm btn-outline-info d-inline-flex align-items-center gap-1" title="Importar un personaje desde un archivo JSON">
+                  <i data-lucide="upload" style="width: 14px; height: 14px;"></i> Importar PJ
+                </button>
+                <input type="file" id="input-import-single-char" accept=".json,application/json" class="d-none">
+                <button id="btn-create-character-for-camp" class="btn btn-sm btn-rpg-primary">
+                  + Crear Personaje
+                </button>
+              </div>
             </div>
 
             <div class="row g-3">
@@ -111,10 +118,15 @@ export class Dnd55ManagerModule {
                       </div>
                       <div class="text-muted small">Jugador: ${escapeHtml(char.playerName || 'Anónimo')}</div>
                     </div>
-                    <div class="d-flex justify-content-between align-items-center border-top border-secondary pt-2 mt-3">
-                      <button class="btn btn-sm btn-outline-light btn-open-char-sheet" data-id="${char.id}">
-                        Ver Ficha
-                      </button>
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-1 border-top border-secondary pt-2 mt-3">
+                      <div class="d-flex flex-wrap gap-1">
+                        <button class="btn btn-sm btn-outline-light btn-open-char-sheet" data-id="${char.id}">
+                          Ver Ficha
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-info d-inline-flex align-items-center gap-1 btn-export-char-json" data-id="${char.id}" title="Exportar personaje en formato JSON">
+                          <i data-lucide="download" style="width: 14px; height: 14px;"></i> JSON
+                        </button>
+                      </div>
                       <button class="btn btn-sm btn-outline-danger btn-delete-char" data-id="${char.id}">
                         Eliminar
                       </button>
@@ -277,6 +289,70 @@ export class Dnd55ManagerModule {
       if (wizardTabBtn) wizardTabBtn.click();
     });
 
+    // Importar un único personaje desde JSON
+    this.container.querySelector('#btn-import-character-for-camp')?.addEventListener('click', () => {
+      this.container.querySelector('#input-import-single-char')?.click();
+    });
+
+    this.container.querySelector('#input-import-single-char')?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = async (ev) => {
+        const parsed = parseAndValidateSingleCharacter(ev.target?.result);
+        if (!parsed.success) {
+          showToast.error(parsed.error || 'No se pudo importar el personaje.');
+          return;
+        }
+
+        const campaigns = store.getCampaigns();
+        if (campaigns.length === 0) {
+          showToast.error('Crea primero una campaña antes de importar un personaje.');
+          return;
+        }
+
+        const existingChar = parsed.hadOriginalId ? store.getCharacter(parsed.character.id) : null;
+        const existingCampName = existingChar
+          ? (store.getCampaign(existingChar.campaignId)?.name || '')
+          : '';
+        const summaryText = `${getSpeciesName(parsed.character.speciesId)} • ${getCharacterFullClassTitle(parsed.character)}`;
+
+        const choice = await showImportCharacterModal({
+          character: parsed.character,
+          summaryText,
+          campaigns,
+          defaultCampaignId: store.getSelectedCampaignId() || campaigns[0]?.id || '',
+          existingCharacter: existingChar,
+          existingCampaignName: existingCampName
+        });
+        if (!choice) return;
+
+        const charToSave = {
+          ...parsed.character,
+          campaignId: choice.campaignId
+        };
+
+        if (!parsed.hadOriginalId || (existingChar && choice.duplicateAction === 'copy')) {
+          charToSave.id = `char_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+          charToSave.createdAt = new Date().toISOString();
+        }
+
+        const saved = store.saveCharacter(charToSave);
+        if (choice.campaignId && choice.campaignId !== store.getSelectedCampaignId()) {
+          store.setSelectedCampaignId(choice.campaignId);
+        }
+        store.setSelectedCharacterId(saved.id);
+        const destName = store.getCampaign(saved.campaignId)?.name || 'la campaña';
+        showToast.success(`Personaje "${saved.name}" importado en "${destName}".`);
+      };
+      reader.onerror = () => {
+        showToast.error('No se pudo leer el archivo seleccionado.');
+      };
+      reader.readAsText(file, 'UTF-8');
+    });
+
     // Hitos de campaña (2.1)
     this.container.querySelector('#btn-toggle-milestone-form')?.addEventListener('click', () => {
       if (this.showMilestoneForm || this.editingMilestoneId) {
@@ -389,6 +465,17 @@ export class Dnd55ManagerModule {
         store.setSelectedCharacterId(id);
         const sheetTabBtn = document.getElementById('tab-sheet-btn');
         if (sheetTabBtn) sheetTabBtn.click();
+      });
+    });
+
+    // Exportar personaje individual como JSON
+    this.container.querySelectorAll('.btn-export-char-json').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        const id = e.currentTarget.dataset.id;
+        const char = store.getCharacter(id);
+        if (!char) return;
+        exportCharacterToJsonFile(char);
+        showToast.success(`Personaje "${char.name}" exportado a JSON.`);
       });
     });
 
